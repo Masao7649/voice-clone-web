@@ -143,10 +143,6 @@ def speak():
             text=text,
             model=FISH_MODEL,
             references=[ReferenceAudio(audio=session["audio"], text=session["ref_text"])],
-            # Thử chế độ latency thấp để tạo nhanh hơn (mặc định của SDK là
-            # "balanced"). Gói miễn phí có thể không hỗ trợ "low" — nếu Fish
-            # Audio từ chối thì lỗi sẽ được báo lại và cần quay về mặc định.
-            latency="low",
         )
     except Exception as exc:
         message, status = _fish_error(exc)

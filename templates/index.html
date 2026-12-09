@@ -37,12 +37,20 @@
       <p id="cloneStatus" class="mt-3 text-sm text-center"></p>
     </div>
 
+    <!-- Giọng đã lưu -->
+    <div class="card rounded-lg p-6 mb-6">
+      <h2 class="text-xl font-semibold mb-2">Giọng đã lưu</h2>
+      <p class="text-sm text-gray-600 mb-4">Giọng clone được lưu ngay trên trình duyệt này — lần sau mở web lên bấm "Dùng" là đọc luôn, không cần upload lại. (Xóa dữ liệu trình duyệt sẽ mất danh sách này.)</p>
+      <div id="savedList"></div>
+    </div>
+
     <!-- Bước 2: Nhập văn bản -->
     <div class="card rounded-lg p-6 mb-6">
       <h2 class="text-xl font-semibold mb-4">2. Nhập văn bản cần đọc</h2>
       <textarea id="text" rows="5" maxlength="2000" placeholder="Xin chào, đây là giọng nói được clone từ file mẫu của bạn..."
         class="w-full rounded px-4 py-3 mb-1 resize-none"></textarea>
       <p class="text-xs text-gray-500 text-right mb-4"><span id="charCount">0</span>/2000 ký tự</p>
+      <p class="text-xs text-gray-500 mb-4">Văn bản dài được tự chia thành từng đoạn 500 ký tự và tạo song song cho nhanh. Gói miễn phí chờ khoảng 1-2 phút, bạn cứ để trang chạy.</p>
       <button id="speakBtn" class="w-full py-3 rounded font-semibold transition" disabled>
         Đọc văn bản
       </button>
@@ -66,6 +74,7 @@
     let sessionId = null;
     let audioUrl = null;
     const MAX_BYTES = 10 * 1024 * 1024;
+    const CHUNK_CHARS = 500;
 
     const $ = (id) => document.getElementById(id);
     const setStatus = (el, msg, kind) => {
@@ -97,6 +106,158 @@
       try { return await res.json(); } catch (e) { return null; }
     }
 
+    // ---------- Giọng đã lưu (IndexedDB, lưu trên trình duyệt) ----------
+    const DB_NAME = "voice-clone";
+    const STORE = "voices";
+    let dbPromise = null;
+
+    function openDB() {
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise((resolve, reject) => {
+        if (!("indexedDB" in window)) return reject(new Error("no-idb"));
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          req.result.createObjectStore(STORE, { keyPath: "id" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return dbPromise;
+    }
+
+    async function listVoices() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveVoice(voice) {
+      const db = await openDB();
+      const existing = await listVoices();
+      const dup = existing.find(v => v.name === voice.name);
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        const store = tx.objectStore(STORE);
+        if (dup) store.delete(dup.id);
+        store.put(voice);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function deleteVoice(id) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function renderSavedVoices() {
+      const list = $("savedList");
+      try {
+        const voices = await listVoices();
+        voices.sort((a, b) => b.createdAt - a.createdAt);
+        if (!voices.length) {
+          list.innerHTML = '<p class="text-sm text-gray-500">Chưa có giọng nào được lưu. Clone một giọng rồi nó sẽ hiện ở đây.</p>';
+          return;
+        }
+        list.innerHTML = "";
+        voices.forEach(v => {
+          const row = document.createElement("div");
+          row.className = "flex items-center justify-between py-2 border-b last:border-b-0";
+          const name = document.createElement("span");
+          name.className = "text-sm font-medium";
+          name.textContent = v.name + " (" + new Date(v.createdAt).toLocaleDateString("vi-VN") + ")";
+          const btns = document.createElement("span");
+          const useBtn = document.createElement("button");
+          useBtn.textContent = "Dùng";
+          useBtn.className = "text-sm px-3 py-1 rounded mr-2";
+          useBtn.onclick = () => loadVoice(v);
+          const delBtn = document.createElement("button");
+          delBtn.textContent = "Xóa";
+          delBtn.className = "text-sm px-3 py-1 rounded";
+          delBtn.onclick = async () => { await deleteVoice(v.id); renderSavedVoices(); };
+          btns.appendChild(useBtn);
+          btns.appendChild(delBtn);
+          row.appendChild(name);
+          row.appendChild(btns);
+          list.appendChild(row);
+        });
+      } catch (e) {
+        list.innerHTML = '<p class="text-sm text-gray-500">Trình duyệt này không lưu được giọng (chế độ ẩn danh?), bạn vẫn clone và dùng bình thường.</p>';
+      }
+    }
+
+    async function loadVoice(v) {
+      setStatus($("cloneStatus"), "Đang nạp giọng đã lưu...");
+      const form = new FormData();
+      form.append("audio", v.audio, v.fileName || "voice.mp3");
+      form.append("name", v.name);
+      form.append("ref_text", v.refText);
+      try {
+        const res = await fetchRetry("/clone", { method: "POST", body: form });
+        const data = await readJsonSafe(res);
+        if (res.ok && data && data.session_id) {
+          sessionId = data.session_id;
+          $("voiceName").value = v.name;
+          $("refText").value = v.refText;
+          setStatus($("cloneStatus"), "✓ Đã nạp giọng \"" + v.name + "\" — giờ nhập văn bản để đọc", "ok");
+          $("speakBtn").disabled = false;
+        } else {
+          setStatus($("cloneStatus"), "✗ " + ((data && data.error) || "Không nạp được giọng, thử lại nhé"), "err");
+        }
+      } catch (e) {
+        setStatus($("cloneStatus"), "✗ Không kết nối được tới máy chủ, kiểm tra mạng rồi bấm lại nhé", "err");
+      }
+    }
+
+    renderSavedVoices();
+
+    // ---------- Chia văn bản dài thành từng đoạn (tạo song song cho nhanh) ----------
+    function splitText(text, maxLen) {
+      const sentences = text.match(/[^.!?…\n]+[.!?…\n]*/g) || [text];
+      const chunks = [];
+      let cur = "";
+      for (const s of sentences) {
+        const piece = s.trim();
+        if (!piece) continue;
+        if (piece.length > maxLen) {
+          if (cur) { chunks.push(cur); cur = ""; }
+          for (let i = 0; i < piece.length; i += maxLen) {
+            chunks.push(piece.slice(i, i + maxLen));
+          }
+          continue;
+        }
+        if ((cur + " " + piece).trim().length > maxLen) {
+          chunks.push(cur);
+          cur = piece;
+        } else {
+          cur = (cur + " " + piece).trim();
+        }
+      }
+      if (cur) chunks.push(cur);
+      return chunks.length ? chunks : [text];
+    }
+
+    async function speakOne(text) {
+      const res = await fetchRetry("/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, text })
+      });
+      if (!res.ok) {
+        const err = await readJsonSafe(res);
+        throw new Error((err && err.error) || "Máy chủ đang tỉnh lại, bấm lại sau vài giây nhé");
+      }
+      return await res.blob();
+    }
+
     $("text").addEventListener("input", (e) => {
       $("charCount").textContent = e.target.value.length;
     });
@@ -122,6 +283,18 @@
           sessionId = data.session_id;
           setStatus($("cloneStatus"), "✓ " + data.message, "ok");
           $("speakBtn").disabled = false;
+          // Lưu giọng lên trình duyệt để lần sau dùng lại không cần upload.
+          try {
+            await saveVoice({
+              id: "v_" + Date.now(),
+              name: $("voiceName").value || "My Clone",
+              refText,
+              audio: file,
+              fileName: file.name,
+              createdAt: Date.now()
+            });
+            renderSavedVoices();
+          } catch (e) { /* lưu giọng chỉ là tiện ích thêm, lỗi thì bỏ qua */ }
         } else if (data && data.error) {
           setStatus($("cloneStatus"), "✗ " + data.error, "err");
         } else {
@@ -138,33 +311,33 @@
       const text = $("text").value.trim();
       if (!text || !sessionId) return;
 
+      const chunks = splitText(text, CHUNK_CHARS);
+      const total = chunks.length;
       $("speakBtn").disabled = true;
-      setStatus($("resultStatus"), "Đang tạo audio...");
+      setStatus($("resultStatus"), total > 1
+        ? "Đang tạo " + total + " đoạn song song... (gói miễn phí chờ khoảng 1-2 phút)"
+        : "Đang tạo audio... (gói miễn phí chờ khoảng 1-2 phút, bạn cứ để trang chạy)");
       try {
-        const res = await fetchRetry("/speak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: sessionId, text })
-        });
-
-        if (res.ok) {
-          const blob = await res.blob();
-          if (audioUrl) URL.revokeObjectURL(audioUrl);
-          audioUrl = URL.createObjectURL(blob);
-          const player = $("player");
-          player.src = audioUrl;
-          player.hidden = false;
-          player.play();
-          const dl = $("downloadLink");
-          dl.href = audioUrl;
-          dl.style.display = "block";
-          setStatus($("resultStatus"), "✓ Đã tạo xong! Nghe bên dưới", "ok");
-        } else {
-          const err = await readJsonSafe(res);
-          setStatus($("resultStatus"), "✗ " + ((err && err.error) || "Máy chủ đang tỉnh lại, bấm lại sau vài giây nhé"), "err");
-        }
+        let done = 0;
+        const blobs = await Promise.all(chunks.map(async (c) => {
+          const b = await speakOne(c);
+          done++;
+          if (total > 1) setStatus($("resultStatus"), "Đã xong " + done + "/" + total + " đoạn...");
+          return b;
+        }));
+        const combined = new Blob(blobs, { type: "audio/mpeg" });
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(combined);
+        const player = $("player");
+        player.src = audioUrl;
+        player.hidden = false;
+        player.play();
+        const dl = $("downloadLink");
+        dl.href = audioUrl;
+        dl.style.display = "block";
+        setStatus($("resultStatus"), "✓ Đã tạo xong" + (total > 1 ? " (" + total + " đoạn)" : "") + "! Nghe bên dưới", "ok");
       } catch (e) {
-        setStatus($("resultStatus"), "✗ Không kết nối được tới máy chủ, kiểm tra mạng rồi bấm lại nhé", "err");
+        setStatus($("resultStatus"), "✗ " + (e.message || "Không kết nối được tới máy chủ, kiểm tra mạng rồi bấm lại nhé"), "err");
       } finally {
         $("speakBtn").disabled = false;
       }

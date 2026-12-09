@@ -11,8 +11,17 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
 - Nhập văn bản để AI đọc theo giọng đó, nghe trực tiếp trên web và tải file mp3 xuống.
 - Giới hạn văn bản 2000 ký tự/lần (gói miễn phí của Fish Audio ghi tối đa 500
   ký tự/lần trên trang web, nhưng API chưa công bố giới hạn cụ thể nên web
-  thử nới lên 2000 — nếu Fish Audio từ chối văn bản dài thì web sẽ báo lỗi
-  và cần chia nhỏ văn bản ra từng đoạn 500 ký tự).
+  thử nới lên 2000 — đã kiểm chứng 963 ký tự đọc thành công).
+- **Giọng đã lưu:** sau khi clone, giọng (file mẫu + bản ghi lời) được lưu vào
+  IndexedDB của trình duyệt và hiện trong mục "Giọng đã lưu" — lần sau mở web
+  bấm "Dùng" là đọc luôn, không cần upload lại. Lưu ý: danh sách này nằm trên
+  trình duyệt (mất khi xóa dữ liệu trình duyệt), không đồng bộ sang máy khác.
+- **Tốc độ:** văn bản dài được chia thành từng đoạn ≤500 ký tự và gọi `/speak`
+  song song (tối đa 4 đoạn), rồi nối các file mp3 lại thành một file để nghe
+  và tải về. Gói miễn phí `s3-pro-free` vẫn xếp hàng khoảng 90-100 giây trước
+  khi tạo (đã thử chế độ `latency="low"` ngày 09/12: không nhanh hơn, đã bỏ),
+  nên đoạn ngắn vẫn chờ ~1,5 phút; đoạn dài nhờ chia đoạn song song mà nhanh
+  hơn hẳn so với tạo một mạch.
 - Hỗ trợ tiếng Việt (Fish Audio S3 Pro: tiếng Việt Tier-2 "Fluent").
 
 ## Chạy trên máy (local)
