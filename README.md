@@ -1,21 +1,25 @@
 # Voice Clone Web App
 
 Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo giọng đó
-(ElevenLabs Instant Voice Clone + Text-to-Speech, model `eleven_multilingual_v2`).
+(Fish Audio Instant Voice Clone + Text-to-Speech, model `s3-pro-free`
+— miễn phí, không cần thẻ).
 
 ## Tính năng
 
 - Upload file audio mẫu (mp3, wav, m4a, ogg, flac, webm — tối đa 10 MB).
-- Clone giọng qua ElevenLabs API, rồi nhập văn bản để AI đọc theo giọng đó.
-- Nghe trực tiếp trên web và tải file mp3 xuống.
-- Giới hạn văn bản 5.000 ký tự/lần.
+- Nhập đúng lời trong đoạn mẫu (Fish Audio cần bản ghi lời để clone đúng giọng).
+- Nhập văn bản để AI đọc theo giọng đó, nghe trực tiếp trên web và tải file mp3 xuống.
+- Giới hạn văn bản 500 ký tự/lần (theo giới hạn gói miễn phí của Fish Audio).
+- Hỗ trợ tiếng Việt (Fish Audio S3 Pro: tiếng Việt Tier-2 "Fluent").
 
 ## Chạy trên máy (local)
 
-1. Đăng ký tài khoản miễn phí tại [ElevenLabs](https://elevenlabs.io) và lấy API Key.
+1. Đăng ký tài khoản miễn phí tại [Fish Audio](https://fish.audio) (chỉ cần email,
+   không cần thẻ), rồi vào trang **Get Started** → bấm **Get your API key**
+   (key chỉ hiện 1 lần, lưu lại ngay).
 2. Tạo file `.env` trong thư mục này với nội dung:
    ```
-   ELEVENLABS_API_KEY=your_api_key_here
+   FISH_API_KEY=your_api_key_here
    ```
 3. Cài đặt và chạy:
    ```bash
@@ -24,17 +28,16 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
    ```
 4. Mở http://localhost:5000
 
-## Đưa lên mạng (Render, miễn phí)
+## Đưa lên mạng (Railway, miễn phí)
 
 1. Đẩy code lên GitHub.
-2. Vào [Render](https://render.com) → New → Web Service → chọn repo này
-   (file `render.yaml` đã cấu hình sẵn).
-3. Trong phần Environment Variables, thêm:
-   - `ELEVENLABS_API_KEY` = API key ElevenLabs của bạn.
-4. Bấm Deploy — xong sẽ có link dạng `https://voice-clone-web.onrender.com`.
+2. Vào [Railway](https://railway.com) → New Project → Deploy from GitHub repo → chọn repo này.
+3. Trong phần Variables của service, thêm:
+   - `FISH_API_KEY` = API key Fish Audio của bạn.
+4. Railway tự deploy — xong sẽ có link dạng `https://web-production-xxxx.up.railway.app`.
 
-Lưu ý: gói miễn phí của Render sẽ "ngủ" khi không ai dùng, lần mở đầu tiên
-sau một lúc có thể mất ~30 giây để web tỉnh lại.
+Lưu ý: gói miễn phí của Railway sẽ "ngủ" khi không ai dùng, lần mở đầu tiên
+sau một lúc có thể mất vài giây để web tỉnh lại.
 
 ## Lưu ý quan trọng
 
@@ -43,10 +46,14 @@ sau một lúc có thể mất ~30 giây để web tỉnh lại.
 - Không dùng để giả mạo hoặc lừa đảo.
 - Không bao giờ đưa API key vào code hay commit lên GitHub — key chỉ nằm
   trong file `.env` (đã có trong `.gitignore`) hoặc biến môi trường của host.
+- Model `s3-pro-free` là ưu đãi ra mắt của Fish Audio, không công bố hạn mức
+  và ngày kết thúc — nếu sau này Fish Audio tắt model miễn phí, đổi hằng số
+  `FISH_MODEL` trong `app.py` thành `"s3-pro"` (trả phí theo lượng dùng) hoặc
+  dùng model miễn phí khác.
 
 ## Cấu trúc
 
-- `app.py` - Backend Flask + ElevenLabs
+- `app.py` - Backend Flask + Fish Audio (clone + đọc trong 1 lần gọi API)
 - `templates/index.html` - Giao diện
 - `requirements.txt` - Thư viện cần thiết
-- `render.yaml` / `Procfile` - Cấu hình deploy
+- `render.yaml` / `Procfile` / `gunicorn.conf.py` - Cấu hình deploy

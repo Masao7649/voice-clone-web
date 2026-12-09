@@ -1,37 +1,62 @@
 import os
 import uuid
 from flask import Flask, request, jsonify, render_template, send_file
-import requests
 from dotenv import load_dotenv
 from io import BytesIO
+
+from fishaudio import FishAudio
+from fishaudio.types import ReferenceAudio
+from fishaudio.exceptions import (
+    APIConnectionError,
+    APITimeoutError,
+    AuthenticationError,
+    BadRequestError,
+    PaymentRequiredError,
+    RateLimitError,
+    ServerError,
+)
 
 load_dotenv()
 
 app = Flask(__name__)
-API_KEY = os.getenv("ELEVENLABS_API_KEY")
-BASE_URL = "https://api.elevenlabs.io/v1"
+API_KEY = os.getenv("FISH_API_KEY")
 
-# Giới hạn của ElevenLabs cho Instant Voice Clone
+# Model miễn phí của Fish Audio: cùng model S3 Pro, $0 theo fair-use
+# (không cần thẻ). Đổi thành "s3-pro" khi trả phí.
+FISH_MODEL = "s3-pro-free"
+
+# Giới hạn file mẫu
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "flac", "webm"}
-MAX_TEXT_CHARS = 5000
+# Gói miễn phí của Fish Audio: tối đa 500 ký tự/lần tạo
+MAX_TEXT_CHARS = 500
+MAX_REF_TEXT_CHARS = 1000
 
-# Lưu tạm voice_id của user (trong production nên dùng DB)
+# Lưu tạm giọng mẫu của user (trong production nên dùng DB).
+# Fish Audio clone + đọc trong 1 lần gọi, nên bước clone ở đây chỉ lưu
+# file mẫu và bản ghi lời mẫu; tới lúc đọc mới gọi API.
 user_voices = {}
 
 
-def _eleven_error(resp):
-    """Trích thông báo lỗi đọc được từ ElevenLabs."""
-    try:
-        data = resp.json()
-        detail = data.get("detail")
-        if isinstance(detail, dict):
-            return detail.get("message") or str(detail)
-        if detail:
-            return str(detail)
-        return resp.text
-    except Exception:
-        return resp.text
+def _fish_client():
+    return FishAudio(api_key=API_KEY)
+
+
+def _fish_error(exc):
+    """Dịch lỗi Fish Audio sang tiếng Việt dễ hiểu + mã HTTP phù hợp."""
+    if isinstance(exc, AuthenticationError):
+        return "API key Fish Audio không đúng, kiểm tra lại FISH_API_KEY", 401
+    if isinstance(exc, PaymentRequiredError):
+        return "Gói miễn phí của Fish Audio đã hết hoặc model miễn phí không còn khả dụng, thử lại sau hoặc nâng cấp gói", 402
+    if isinstance(exc, RateLimitError):
+        return "Fish Audio đang giới hạn yêu cầu, đợi một lúc rồi thử lại", 429
+    if isinstance(exc, BadRequestError):
+        return f"Yêu cầu chưa hợp lệ: {exc}", 400
+    if isinstance(exc, (APIConnectionError, APITimeoutError)):
+        return "Không kết nối được tới Fish Audio, thử lại sau", 502
+    if isinstance(exc, ServerError):
+        return "Fish Audio đang lỗi, thử lại sau", 502
+    return (str(exc) or "Fish Audio trả về lỗi không rõ"), 502
 
 
 def _allowed_file(filename):
@@ -51,7 +76,7 @@ def health():
 @app.route("/clone", methods=["POST"])
 def clone_voice():
     if not API_KEY:
-        return jsonify({"error": "Chưa cấu hình ELEVENLABS_API_KEY trong file .env"}), 400
+        return jsonify({"error": "Chưa cấu hình FISH_API_KEY trong file .env"}), 400
 
     if "audio" not in request.files:
         return jsonify({"error": "Vui lòng upload file audio"}), 400
@@ -68,34 +93,23 @@ def clone_voice():
     if len(audio_bytes) == 0:
         return jsonify({"error": "File audio rỗng"}), 400
 
+    # Fish Audio bắt buộc có bản ghi lời của đoạn mẫu để clone đúng giọng
+    ref_text = (request.form.get("ref_text") or "").strip()
+    if not ref_text:
+        return jsonify({"error": "Vui lòng nhập nội dung đoạn mẫu đã nói (để Fish Audio clone đúng giọng)"}), 400
+    if len(ref_text) > MAX_REF_TEXT_CHARS:
+        return jsonify({"error": f"Nội dung đoạn mẫu tối đa {MAX_REF_TEXT_CHARS} ký tự"}), 400
+
     voice_name = (request.form.get("name") or "My Clone").strip()[:100]
 
-    # Gửi lên ElevenLabs để tạo Instant Voice Clone
-    files = {"files": (audio_file.filename, BytesIO(audio_bytes), audio_file.content_type)}
-    data = {"name": voice_name}
-
-    try:
-        response = requests.post(
-            f"{BASE_URL}/voices/add",
-            headers={"xi-api-key": API_KEY},
-            files=files,
-            data=data,
-            timeout=120,
-        )
-    except requests.RequestException:
-        return jsonify({"error": "Không kết nối được tới ElevenLabs, thử lại sau"}), 502
-
-    if response.status_code != 200:
-        return jsonify({"error": _eleven_error(response)}), response.status_code
-
-    voice_id = response.json().get("voice_id")
-    if not voice_id:
-        return jsonify({"error": "ElevenLabs không trả về voice_id"}), 502
-
     session_id = str(uuid.uuid4())
-    user_voices[session_id] = voice_id
+    user_voices[session_id] = {
+        "name": voice_name,
+        "audio": audio_bytes,
+        "ref_text": ref_text,
+    }
 
-    return jsonify({"session_id": session_id, "voice_id": voice_id, "message": "Clone giọng thành công!"})
+    return jsonify({"session_id": session_id, "message": "Đã lưu giọng mẫu! Giờ nhập văn bản để đọc."})
 
 
 @app.route("/speak", methods=["POST"])
@@ -114,33 +128,24 @@ def speak():
     if len(text) > MAX_TEXT_CHARS:
         return jsonify({"error": f"Văn bản tối đa {MAX_TEXT_CHARS} ký tự"}), 400
 
-    voice_id = user_voices[session_id]
+    session = user_voices[session_id]
 
     try:
-        response = requests.post(
-            f"{BASE_URL}/text-to-speech/{voice_id}",
-            headers={
-                "xi-api-key": API_KEY,
-                "Content-Type": "application/json",
-            },
-            json={
-                "text": text,
-                "model_id": "eleven_multilingual_v2",
-                "voice_settings": {
-                    "stability": 0.5,
-                    "similarity_boost": 0.75,
-                },
-            },
-            timeout=120,
+        client = _fish_client()
+        audio = client.tts.convert(
+            text=text,
+            model=FISH_MODEL,
+            references=[ReferenceAudio(audio=session["audio"], text=session["ref_text"])],
         )
-    except requests.RequestException:
-        return jsonify({"error": "Không kết nối được tới ElevenLabs, thử lại sau"}), 502
+    except Exception as exc:
+        message, status = _fish_error(exc)
+        return jsonify({"error": message}), status
 
-    if response.status_code != 200:
-        return jsonify({"error": _eleven_error(response)}), response.status_code
+    if not audio:
+        return jsonify({"error": "Fish Audio không trả về audio"}), 502
 
     return send_file(
-        BytesIO(response.content),
+        BytesIO(audio),
         mimetype="audio/mpeg",
         as_attachment=False,
         download_name="speech.mp3",
