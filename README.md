@@ -9,7 +9,10 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
 - Upload file audio mẫu (mp3, wav, m4a, ogg, flac, webm — tối đa 10 MB).
 - Nhập đúng lời trong đoạn mẫu (Fish Audio cần bản ghi lời để clone đúng giọng).
 - Nhập văn bản để AI đọc theo giọng đó, nghe trực tiếp trên web và tải file mp3 xuống.
-- Giới hạn văn bản 500 ký tự/lần (theo giới hạn gói miễn phí của Fish Audio).
+- Giới hạn văn bản 2000 ký tự/lần (gói miễn phí của Fish Audio ghi tối đa 500
+  ký tự/lần trên trang web, nhưng API chưa công bố giới hạn cụ thể nên web
+  thử nới lên 2000 — nếu Fish Audio từ chối văn bản dài thì web sẽ báo lỗi
+  và cần chia nhỏ văn bản ra từng đoạn 500 ký tự).
 - Hỗ trợ tiếng Việt (Fish Audio S3 Pro: tiếng Việt Tier-2 "Fluent").
 
 ## Chạy trên máy (local)

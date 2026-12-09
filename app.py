@@ -29,8 +29,10 @@ FISH_MODEL = "s3-pro-free"
 # Giới hạn file mẫu
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "flac", "webm"}
-# Gói miễn phí của Fish Audio: tối đa 500 ký tự/lần tạo
-MAX_TEXT_CHARS = 500
+# Gói miễn phí của Fish Audio: tối đa 500 ký tự/lần tạo trên trang web,
+# nhưng API chưa công bố giới hạn cụ thể — thử nới lên 2000 ký tự/lần
+# để kiểm tra thực tế (xem README).
+MAX_TEXT_CHARS = 2000
 MAX_REF_TEXT_CHARS = 1000
 
 # Lưu tạm giọng mẫu của user (trong production nên dùng DB).
