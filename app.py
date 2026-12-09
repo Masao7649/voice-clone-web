@@ -12,6 +12,7 @@ from fishaudio.exceptions import (
     AuthenticationError,
     BadRequestError,
     PaymentRequiredError,
+    PermissionError as FishPermissionError,
     RateLimitError,
     ServerError,
 )
@@ -46,6 +47,8 @@ def _fish_error(exc):
     """Dịch lỗi Fish Audio sang tiếng Việt dễ hiểu + mã HTTP phù hợp."""
     if isinstance(exc, AuthenticationError):
         return "API key Fish Audio không đúng, kiểm tra lại FISH_API_KEY", 401
+    if isinstance(exc, FishPermissionError):
+        return "Key Fish Audio thiếu quyền cho chức năng này — tạo key mới loại Classic trên Fish Audio rồi dán lại vào Railway", 403
     if isinstance(exc, PaymentRequiredError):
         return "Gói miễn phí của Fish Audio đã hết hoặc model miễn phí không còn khả dụng, thử lại sau hoặc nâng cấp gói", 402
     if isinstance(exc, RateLimitError):
