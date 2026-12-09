@@ -33,7 +33,9 @@ ALLOWED_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "flac", "webm"}
 # nhưng API chưa công bố giới hạn cụ thể — thử nới lên 2000 ký tự/lần
 # để kiểm tra thực tế (xem README).
 MAX_TEXT_CHARS = 2000
-MAX_REF_TEXT_CHARS = 1000
+# Bản ghi lời của đoạn mẫu: Fish Audio không công bố giới hạn cụ thể,
+# nới lên 5000 ký tự để đoạn mẫu dài (vài phút) vẫn ghi đủ lời.
+MAX_REF_TEXT_CHARS = 5000
 
 # Lưu tạm giọng mẫu của user (trong production nên dùng DB).
 # Fish Audio clone + đọc trong 1 lần gọi, nên bước clone ở đây chỉ lưu
