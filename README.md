@@ -22,6 +22,16 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
   khi tạo (đã thử chế độ `latency="low"` ngày 09/12: không nhanh hơn, đã bỏ),
   nên đoạn ngắn vẫn chờ ~1,5 phút; đoạn dài nhờ chia đoạn song song mà nhanh
   hơn hẳn so với tạo một mạch.
+- **Tab "Lấy văn bản từ video":** dán link video (YouTube, TikTok, X,
+  Facebook...), web trả về văn bản trong video. Cách 1: lấy phụ đề của video
+  (YouTube có phụ đề tự động cho hầu hết video) — miễn phí, không cần key.
+  Cách 2: nếu không có phụ đề, web tải audio rồi nhờ Groq Whisper
+  (`whisper-large-v3-turbo`, gói miễn phí, không cần thẻ) chuyển thành văn
+  bản — cần biến `GROQ_API_KEY` trên Railway (tạo key miễn phí tại
+  console.groq.com → API Keys, key bắt đầu bằng `gsk_`). Giới hạn: video tối
+  đa 10 phút, file audio tối đa 24 MB. Văn bản lấy được có thể đưa sang ô lời
+  mẫu hoặc ô văn bản đọc. Lưu ý: YouTube thỉnh thoảng giới hạn tải từ IP máy
+  chủ (lỗi 429) — khi đó thử lại sau hoặc dùng link nền tảng khác.
 - Hỗ trợ tiếng Việt (Fish Audio S3 Pro: tiếng Việt Tier-2 "Fluent").
 
 ## Chạy trên máy (local)
