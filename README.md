@@ -38,9 +38,12 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
   bằng chữ để web đọc (TTS) nhận diện dễ (6500 m² → sáu ngàn năm trăm mét
   vuông). Hai lớp: quy tắc có sẵn (từ điển lỗi nghe nhầm, chuyển số thành chữ
   giọng miền Nam: ngàn, lẻ, mốt, lăm) luôn chạy; AI Groq
-  (`llama-3.3-70b-versatile`, dự phòng `openai/gpt-oss-120b`, dùng key
-  `GROQ_API_KEY` đã có) sửa toàn bộ theo data khi được bật — nếu AI lỗi thì
-  tự về quy tắc. Giới hạn 3000 ký tự/lần. Văn bản đã sửa đưa được sang ô đọc.
+  (`openai/gpt-oss-120b`, dự phòng `openai/gpt-oss-20b`, dùng key
+  `GROQ_API_KEY` đã có, `reasoning_effort: low`, `max_tokens: 4000` — gpt-oss
+  là model suy luận nên để max_tokens thấp sẽ trả về rỗng) sửa toàn bộ theo
+  data khi được bật — nếu AI lỗi thì tự về quy tắc. Giới hạn 3000 ký tự/lần.
+  Văn bản đã sửa đưa được sang ô đọc. Lưu ý: `llama-3.3-70b-versatile` đã bị
+  Groq ngừng phục vụ gói Free từ 16/08/2026, đừng dùng lại model này.
 - Hỗ trợ tiếng Việt (Fish Audio S3 Pro: tiếng Việt Tier-2 "Fluent").
 
 ## Chạy trên máy (local)

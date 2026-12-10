@@ -564,12 +564,15 @@ def _fix_with_groq(text):
               "không thêm lời dẫn, không thêm tiêu đề.")
     user = ("Sửa văn bản dưới đây. CHỈ sửa lỗi chính tả, lỗi nghe nhầm và tên "
             "sản phẩm theo data. Giữ nguyên từng câu, giữ nguyên mọi chi tiết "
-            "(liều lượng, giỏ hàng, trợ giá, phi 200 lít...). KHÔNG được thêm "
-            "thành phần hay công dụng không có trong data. KHÔNG được gộp câu "
-            "hay viết lại câu. Giữ giọng miền Tây tự nhiên, gần gũi, xưng hô "
-            "em – anh chị – bà con. Giữ nguyên các số đã viết bằng chữ, không "
-            "viết lại thành số. Bỏ chữ \"spp.\" sau tên vi sinh vật. Nếu một từ "
-            "không chắc thì giữ nguyên tên gốc.\n\n"
+            "(liều lượng, giỏ hàng, trợ giá, phi 200 lít, ra hoa...), không "
+            "được bỏ bất kỳ chi tiết nào. KHÔNG được thêm thành phần hay công "
+            "dụng không có trong data. KHÔNG được gộp câu hay viết lại câu. "
+            "Tên sản phẩm không rõ ràng thì GIỮ NGUYÊN, tuyệt đối không đoán "
+            "tên khác. Chữ 'nano' trong thành phần thì giữ nguyên, không đổi "
+            "thành sản phẩm Nano Bạc. Giữ giọng miền Tây tự nhiên, gần gũi, "
+            "xưng hô em – anh chị – bà con. Giữ nguyên các số đã viết bằng "
+            "chữ, không viết lại thành số. Bỏ chữ \"spp.\" sau tên vi sinh "
+            "vật. Nếu một từ không chắc thì giữ nguyên tên gốc.\n\n"
             f"DATA SẢN PHẨM:\n{PRODUCT_DATA}\n\n"
             f"VĂN BẢN CẦN SỬA:\n{text}")
     for model in GROQ_FIX_MODELS:
