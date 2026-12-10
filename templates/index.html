@@ -60,6 +60,13 @@
       <h2 class="text-xl font-semibold mb-2">Giọng đã lưu</h2>
       <p class="text-sm text-gray-600 mb-4">Giọng clone được lưu ngay trên trình duyệt này — lần sau mở web lên bấm "Dùng" là đọc luôn, không cần upload lại. (Xóa dữ liệu trình duyệt sẽ mất danh sách này.)</p>
       <div id="savedList"></div>
+      <div class="flex gap-2 mt-4">
+        <button id="exportVoicesBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Tải file sao lưu giọng</button>
+        <button id="importVoicesBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Nhập giọng từ file sao lưu</button>
+        <input type="file" id="importVoicesFile" accept=".json,application/json" hidden>
+      </div>
+      <p class="text-xs text-gray-500 mt-2">Giọng và data sản phẩm chỉ lưu trên từng máy, không tự đồng bộ. Để dùng trên máy khác: bấm "Tải file sao lưu giọng" ở máy này, gửi file sang máy kia rồi bấm "Nhập giọng từ file sao lưu".</p>
+      <p id="voiceBackupStatus" class="mt-2 text-sm text-center"></p>
     </div>
 
     <!-- Bước 2: Nhập văn bản -->
@@ -159,7 +166,11 @@
           <button id="saveDataBtn" class="flex-1 py-2 rounded font-semibold transition">Lưu dữ liệu</button>
           <button id="loadDefaultDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy data mặc định về sửa</button>
         </div>
-        <button id="clearDataBtn" class="w-full py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa data đã tải lên (về lại data mặc định)</button>
+        <div class="flex gap-2 mb-2">
+          <button id="downloadDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Tải file data này xuống</button>
+          <button id="clearDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa data đã tải lên (về lại data mặc định)</button>
+        </div>
+        <p class="text-xs text-gray-500 mb-2">Để dùng data này trên máy khác: bấm "Tải file data này xuống" ở máy này, gửi file sang máy kia, mở tab này trên máy kia rồi chọn file đó ở mục 1.</p>
         <p id="dataStatus" class="mt-3 text-sm text-center"></p>
         <p id="dataActiveNote" class="mt-2 text-xs text-gray-500 text-center"></p>
       </div>
@@ -323,6 +334,82 @@
     }
 
     renderSavedVoices();
+
+    // ---------- Sao lưu / nhập giọng (đồng bộ thủ công giữa các máy) ----------
+    function downloadFile(filename, blob) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+    }
+    function dataUrlToBlob(dataUrl) {
+      const [head, b64] = dataUrl.split(",");
+      const type = (head.match(/data:([^;]+)/) || [])[1] || "audio/mpeg";
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type });
+    }
+    $("exportVoicesBtn").onclick = async () => {
+      setStatus($("voiceBackupStatus"), "Đang tạo file sao lưu...");
+      try {
+        const voices = await listVoices();
+        if (!voices.length) return setStatus($("voiceBackupStatus"), "Chưa có giọng nào để sao lưu", "err");
+        const out = { app: "voice-clone", version: 1, voices: [] };
+        for (const v of voices) {
+          out.voices.push({
+            id: v.id, name: v.name, refText: v.refText,
+            fileName: v.fileName || "voice.mp3", createdAt: v.createdAt,
+            audio: await blobToDataUrl(v.audio),
+          });
+        }
+        downloadFile("giong-da-luu.json",
+          new Blob([JSON.stringify(out)], { type: "application/json" }));
+        setStatus($("voiceBackupStatus"), "✓ Đã tải file sao lưu (" + voices.length + " giọng) — gửi file này sang máy khác rồi bấm Nhập giọng từ file sao lưu nhé", "ok");
+      } catch (e) {
+        setStatus($("voiceBackupStatus"), "✗ Không tạo được file sao lưu lúc này", "err");
+      }
+    };
+    $("importVoicesBtn").onclick = () => $("importVoicesFile").click();
+    $("importVoicesFile").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      setStatus($("voiceBackupStatus"), "Đang nhập giọng từ file...");
+      try {
+        const data = JSON.parse(await f.text());
+        const arr = (data && data.voices) || [];
+        if (!Array.isArray(arr) || !arr.length) throw new Error("empty");
+        let n = 0;
+        for (const v of arr) {
+          if (!v || !v.name || !v.audio || typeof v.audio !== "string" || !v.audio.startsWith("data:")) continue;
+          await saveVoice({
+            id: v.id || ("v" + Date.now() + Math.random().toString(36).slice(2, 8)),
+            name: v.name, refText: v.refText || "",
+            fileName: v.fileName || "voice.mp3",
+            createdAt: v.createdAt || Date.now(),
+            audio: dataUrlToBlob(v.audio),
+          });
+          n++;
+        }
+        await renderSavedVoices();
+        setStatus($("voiceBackupStatus"), n
+          ? "✓ Đã nhập " + n + " giọng vào máy này — bấm Dùng để đọc luôn nhé"
+          : "✗ File này không có giọng nào hợp lệ", n ? "ok" : "err");
+      } catch (err) {
+        setStatus($("voiceBackupStatus"), "✗ Không đọc được file sao lưu này (phải là file giong-da-luu.json)", "err");
+      }
+      e.target.value = "";
+    });
 
     // ---------- Chia văn bản dài thành từng đoạn (tạo song song cho nhanh) ----------
     function splitText(text, maxLen) {
@@ -646,6 +733,12 @@
       $("dataCount").textContent = "0";
       refreshDataNote();
       setStatus($("dataStatus"), "✓ Đã xóa data tải lên — tab Sửa văn bản về lại data mặc định", "ok");
+    };
+    $("downloadDataBtn").onclick = () => {
+      const t = ($("dataText").value || "").trim() || getCustomData();
+      if (!t) return alert("Chưa có dữ liệu để tải xuống — dán data vào ô rồi bấm Lưu dữ liệu trước nhé");
+      downloadFile("data-san-pham.txt", new Blob([t], { type: "text/plain;charset=utf-8" }));
+      setStatus($("dataStatus"), "✓ Đã tải file data-san-pham.txt — gửi file này sang máy khác rồi chọn nó ở mục 1 nhé", "ok");
     };
     $("loadDefaultDataBtn").onclick = async () => {
       $("loadDefaultDataBtn").disabled = true;
