@@ -60,6 +60,12 @@ MAX_CUSTOM_DATA_CHARS = 12000
 # Settings → API). Server giữ key, trình duyệt không bao giờ thấy key.
 # Chưa có key thì app vẫn chạy bình thường, chỉ lưu ở từng máy.
 SUPABASE_URL = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+# Trang Data API của Supabase hiển thị sẵn URL dạng .../rest/v1 — nếu dán
+# nhầm dạng đó thay vì URL gốc của project thì mọi đường gọi API sẽ bị
+# nhân đôi (/rest/v1/rest/v1/...) và PostgREST trả 404 PGRST125.
+# Chuẩn hoá để cả hai dạng đều chạy.
+if SUPABASE_URL.endswith("/rest/v1"):
+    SUPABASE_URL = SUPABASE_URL[: -len("/rest/v1")].rstrip("/")
 SUPABASE_SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY")
 SYNC_VOICES_BUCKET = "voices"
 
