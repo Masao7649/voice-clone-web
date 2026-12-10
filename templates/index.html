@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Voice Clone - Biến văn bản thành giọng nói</title>
   <link rel="manifest" href="/static/manifest.json">
   <meta name="theme-color" content="#000000">
@@ -14,6 +14,8 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body { background: #ffffff; color: #000000; }
+    /* Tránh nút bị che bởi thanh Home trên iPhone khi mở như app. */
+    body { padding-bottom: env(safe-area-inset-bottom, 0px); }
     .card { background: #ffffff; border: 1px solid #000000; }
     input, textarea { background: #ffffff; border: 1px solid #000000; color: #000000; }
     input:focus, textarea:focus { outline: 2px solid #000000; }
@@ -169,6 +171,13 @@
   <script>
     let sessionId = null;
     let audioUrl = null;
+    // Đăng ký service worker để app trên điện thoại mở nhanh và xem được
+    // giao diện khi mất mạng (chỉ khung app, lệnh gọi AI vẫn cần mạng).
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
     const MAX_BYTES = 10 * 1024 * 1024;
     const CHUNK_CHARS = 500;
 

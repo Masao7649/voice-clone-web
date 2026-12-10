@@ -3,7 +3,7 @@ import re
 import shutil
 import tempfile
 import uuid
-from flask import Flask, request, jsonify, render_template, send_file
+from flask import Flask, request, jsonify, render_template, send_file, send_from_directory
 from dotenv import load_dotenv
 from io import BytesIO
 
@@ -664,6 +664,15 @@ def _fix_with_groq(text, custom_data=None):
 def product_data():
     """Trả về data sản phẩm mặc định để người dùng xem/sửa rồi tải lên."""
     return jsonify({"data": PRODUCT_DATA})
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Service worker phải nằm ở gốc (/) để quản lý toàn bộ web."""
+    resp = send_from_directory(app.static_folder, "sw.js",
+                               mimetype="application/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/fix-text", methods=["POST"])

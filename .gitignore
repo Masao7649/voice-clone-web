@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+# Icon PWA đã có trên GitHub (up bằng web UI vì push-files không nhận file nhị phân)
+static/icon-*.png
