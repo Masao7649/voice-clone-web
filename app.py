@@ -75,10 +75,16 @@ def _sync_configured():
 
 
 def _sb_headers():
+    # Accept-Profile / Content-Profile: ép PostgREST dùng schema public
+    # (bảng voices/product_data nằm ở public). Một số project mới của
+    # Supabase để schema mặc định là "api" nên không kèm header này sẽ
+    # 404 PGRST205 "Could not find the table 'api.voices'".
     return {
         "apikey": SUPABASE_SERVICE_KEY,
         "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
         "Content-Type": "application/json",
+        "Accept-Profile": "public",
+        "Content-Profile": "public",
     }
 
 
@@ -98,7 +104,7 @@ def _sb_rest(method, path, params=None, json_body=None, prefer=None):
     if resp.status_code >= 400:
         # Ghi log để chẩn đoán (không ghi key). Thường gặp: 401 = key sai,
         # 404 = URL sai hoặc bảng chưa có, 403 = RLS chặn (key anon).
-        print(f"[sync] rest {method} {path} status={resp.status_code} "
+        print(f"[sync] rest {method} {resp.url} status={resp.status_code} "
               f"body={resp.text[:200]}", flush=True)
     return resp.status_code, data
 
