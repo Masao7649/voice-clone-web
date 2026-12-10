@@ -480,6 +480,7 @@ _FIX_DICT = [
     ("tỷ lệ gạ", "tỷ lệ ra hoa"),
     ("cây gạ", "cây ra hoa"),
     ("chở giá", "trợ giá"),
+    ("chỗ giá", "trợ giá"),
     ("vô hà", "giỏ hàng"),
     ("mà nhê", "magie"),
     ("bo kém", "bo, kẽm"),
@@ -632,10 +633,12 @@ def fix_text():
 
     method = "rules"
     note = ""
-    fixed = text
+    # Quy tắc chạy TRƯỚC để AI nhận văn bản sạch (ít phải đoán, ít bỏ sót),
+    # rồi chạy lại SAU để ép lại số bằng chữ, spp., từ điển.
+    fixed, changes = _apply_fix_rules(text, numbers_as_words=numbers_as_words)
     if use_ai:
         try:
-            ai_text, _model = _fix_with_groq(text)
+            ai_text, _model = _fix_with_groq(fixed)
             if ai_text:
                 fixed = ai_text
                 method = "ai"
@@ -643,7 +646,8 @@ def fix_text():
             note = str(exc) + " — đã sửa bằng quy tắc có sẵn."
         except Exception:
             note = "Không gọi được AI lúc này — đã sửa bằng quy tắc có sẵn."
-    fixed, changes = _apply_fix_rules(fixed, numbers_as_words=numbers_as_words)
+    fixed, changes2 = _apply_fix_rules(fixed, numbers_as_words=numbers_as_words)
+    changes = changes + [c for c in changes2 if c not in changes]
     if method == "ai" and not note:
         note = "Đã sửa bằng AI (Groq) theo data sản phẩm Sinh Học Châu Á."
     elif method == "rules" and not note:
