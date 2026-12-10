@@ -9,9 +9,12 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
 - Upload file audio mẫu (mp3, wav, m4a, ogg, flac, webm — tối đa 10 MB).
 - Nhập đúng lời trong đoạn mẫu (Fish Audio cần bản ghi lời để clone đúng giọng).
 - Nhập văn bản để AI đọc theo giọng đó, nghe trực tiếp trên web và tải file mp3 xuống.
-- Giới hạn văn bản 2000 ký tự/lần (gói miễn phí của Fish Audio ghi tối đa 500
+- Giới hạn văn bản 5000 ký tự/lần (gói miễn phí của Fish Audio ghi tối đa 500
   ký tự/lần trên trang web, nhưng API chưa công bố giới hạn cụ thể nên web
-  thử nới lên 2000 — đã kiểm chứng 963 ký tự đọc thành công).
+  thử nới lên 5000 — văn bản dài được chia thành đoạn 500 ký tự, tạo từng
+  nhóm 4 đoạn một. Lưu ý: gói miễn phí chỉ có ~7 phút đọc/tháng, bài 5000
+  ký tự ≈ 6 phút nên dùng gần hết cả tháng; 10.000 ký tự (~12 phút) vượt
+  cả tháng nên không nới lên 10.000 được khi còn dùng gói miễn phí).
 - **Giọng đã lưu:** sau khi clone, giọng (file mẫu + bản ghi lời) được lưu vào
   IndexedDB của trình duyệt và hiện trong mục "Giọng đã lưu" — lần sau mở web
   bấm "Dùng" là đọc luôn, không cần upload lại. Lưu ý: danh sách này nằm trên

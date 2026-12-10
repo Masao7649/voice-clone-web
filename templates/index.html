@@ -76,13 +76,13 @@
     <!-- Bước 2: Nhập văn bản -->
     <div class="card rounded-lg p-6 mb-6">
       <h2 class="text-xl font-semibold mb-4">2. Nhập văn bản cần đọc</h2>
-      <textarea id="text" rows="5" maxlength="2000" placeholder="Xin chào, đây là giọng nói được clone từ file mẫu của bạn..."
+      <textarea id="text" rows="5" maxlength="5000" placeholder="Xin chào, đây là giọng nói được clone từ file mẫu của bạn..."
         class="w-full rounded px-4 py-3 mb-1 resize-none"></textarea>
       <div class="flex items-center justify-between mb-4">
         <button id="clearTextBtn" type="button" class="text-sm px-3 py-1 rounded" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa văn bản</button>
-        <p class="text-xs text-gray-500 text-right"><span id="charCount">0</span>/2000 ký tự</p>
+        <p class="text-xs text-gray-500 text-right"><span id="charCount">0</span>/5000 ký tự</p>
       </div>
-      <p class="text-xs text-gray-500 mb-4">Văn bản dài được tự chia thành từng đoạn 500 ký tự và tạo song song cho nhanh. Gói miễn phí chờ khoảng 1-2 phút, bạn cứ để trang chạy.</p>
+      <p class="text-xs text-gray-500 mb-4">Văn bản dài được tự chia thành từng đoạn 500 ký tự và tạo từng nhóm 4 đoạn cho nhanh. Gói miễn phí chờ khoảng 1-2 phút, bài dài có thể chờ tới 5 phút, bạn cứ để trang chạy. Lưu ý: gói miễn phí chỉ có ~7 phút đọc/tháng, bài 5000 ký tự dùng gần hết cả tháng đó.</p>
       <button id="speakBtn" class="w-full py-3 rounded font-semibold transition" disabled>
         Đọc văn bản
       </button>
@@ -646,16 +646,24 @@
       const total = chunks.length;
       $("speakBtn").disabled = true;
       setStatus($("resultStatus"), total > 1
-        ? "Đang tạo " + total + " đoạn song song... (gói miễn phí chờ khoảng 1-2 phút)"
+        ? "Đang tạo " + total + " đoạn (từng nhóm 4 đoạn)... bài dài có thể chờ tới 5 phút, bạn cứ để trang chạy"
         : "Đang tạo audio... (gói miễn phí chờ khoảng 1-2 phút, bạn cứ để trang chạy)");
       try {
         let done = 0;
-        const blobs = await Promise.all(chunks.map(async (c) => {
-          const b = await speakOne(c);
-          done++;
-          if (total > 1) setStatus($("resultStatus"), "Đã xong " + done + "/" + total + " đoạn...");
-          return b;
-        }));
+        // Tạo từng nhóm 4 đoạn một (không gửi hết cùng lúc) để không quá
+        // tải máy chủ (4 luồng) và không bị Fish giới hạn số yêu cầu song song.
+        const blobs = [];
+        const BATCH = 4;
+        for (let i = 0; i < chunks.length; i += BATCH) {
+          const batch = chunks.slice(i, i + BATCH);
+          const results = await Promise.all(batch.map(async (c) => {
+            const b = await speakOne(c);
+            done++;
+            if (total > 1) setStatus($("resultStatus"), "Đã xong " + done + "/" + total + " đoạn...");
+            return b;
+          }));
+          blobs.push(...results);
+        }
         const combined = new Blob(blobs, { type: "audio/mpeg" });
         if (audioUrl) URL.revokeObjectURL(audioUrl);
         audioUrl = URL.createObjectURL(combined);
@@ -740,10 +748,10 @@
     $("useAsSpeakBtn").onclick = () => {
       const t = $("transcriptText").value.trim();
       if (!t) return alert("Chưa có văn bản để dùng");
-      $("text").value = t.slice(0, 2000);
+      $("text").value = t.slice(0, 5000);
       $("charCount").textContent = $("text").value.length;
       showTab("clone");
-      setStatus($("resultStatus"), "Đã đưa văn bản vào ô đọc (tối đa 2000 ký tự) — clone giọng rồi bấm Đọc văn bản nhé");
+      setStatus($("resultStatus"), "Đã đưa văn bản vào ô đọc (tối đa 5000 ký tự) — clone giọng rồi bấm Đọc văn bản nhé");
     };
 
     $("copyTranscriptBtn").onclick = async () => {
@@ -806,10 +814,10 @@
     $("useFixAsSpeakBtn").onclick = () => {
       const t = $("fixOutput").value.trim();
       if (!t) return alert("Chưa có văn bản để dùng");
-      $("text").value = t.slice(0, 2000);
+      $("text").value = t.slice(0, 5000);
       $("charCount").textContent = $("text").value.length;
       showTab("clone");
-      setStatus($("resultStatus"), "Đã đưa văn bản đã sửa vào ô đọc (tối đa 2000 ký tự) — clone giọng rồi bấm Đọc văn bản nhé");
+      setStatus($("resultStatus"), "Đã đưa văn bản đã sửa vào ô đọc (tối đa 5000 ký tự) — clone giọng rồi bấm Đọc văn bản nhé");
     };
 
     $("copyFixBtn").onclick = async () => {

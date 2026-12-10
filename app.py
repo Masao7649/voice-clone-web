@@ -45,9 +45,13 @@ FISH_MODEL = "s3-pro-free"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "flac", "webm"}
 # Gói miễn phí của Fish Audio: tối đa 500 ký tự/lần tạo trên trang web,
-# nhưng API chưa công bố giới hạn cụ thể — thử nới lên 2000 ký tự/lần
-# để kiểm tra thực tế (xem README).
-MAX_TEXT_CHARS = 2000
+# nhưng API chưa công bố giới hạn cụ thể — thử nới lên 5000 ký tự/lần.
+# Lưu ý: gói miễn phí chỉ có 8.000 credits/tháng (~7 phút đọc). Văn bản
+# 5000 ký tự ≈ 6 phút đọc, tức gần hết cả tháng — chỉ dùng cho bài dài,
+# còn bài thường cứ để 2000 ký tự trở xuống cho đỡ tốn. 10.000 ký tự
+# (~12 phút) vượt cả tháng nên sẽ lỗi hết quota giữa chừng, không nới
+# lên 10.000 được khi còn dùng gói miễn phí.
+MAX_TEXT_CHARS = 5000
 # Bản ghi lời của đoạn mẫu: Fish Audio không công bố giới hạn cụ thể,
 # nới lên 5000 ký tự để đoạn mẫu dài (vài phút) vẫn ghi đủ lời.
 MAX_REF_TEXT_CHARS = 5000
