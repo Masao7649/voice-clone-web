@@ -591,8 +591,12 @@ def _fix_with_groq(text):
         content = re.sub(r"\s*```$", "", content).strip()
         content = re.sub(r"^(đây là|văn bản đã sửa|bản sửa|kết quả)[^:\n]*:\s*", "",
                          content, flags=re.IGNORECASE)
+        print(f"[fix-text] groq model={model} status={resp.status_code} "
+              f"content_len={len(content)}", flush=True)
+        if not content:
+            continue  # model trả về rỗng, thử model dự phòng
         return content, model
-    raise RuntimeError("Model Groq không khả dụng lúc này, thử lại sau nhé")
+    raise RuntimeError("AI Groq trả về rỗng lúc này, thử lại sau nhé")
 
 
 @app.route("/fix-text", methods=["POST"])
