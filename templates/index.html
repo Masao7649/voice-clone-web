@@ -59,6 +59,7 @@
     <div class="card rounded-lg p-6 mb-6">
       <h2 class="text-xl font-semibold mb-2">Giọng đã lưu</h2>
       <p class="text-sm text-gray-600 mb-4">Giọng clone được lưu ngay trên trình duyệt này — lần sau mở web lên bấm "Dùng" là đọc luôn, không cần upload lại. (Xóa dữ liệu trình duyệt sẽ mất danh sách này.)</p>
+      <p id="syncNote" class="text-xs text-gray-500 mb-4"></p>
       <div id="savedList"></div>
       <div class="flex gap-2 mt-4">
         <button id="exportVoicesBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Tải file sao lưu giọng</button>
@@ -167,7 +168,10 @@
           <button id="loadDefaultDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy data mặc định về sửa</button>
         </div>
         <div class="flex gap-2 mb-2">
+          <button id="loadCloudDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy data từ kho chung</button>
           <button id="downloadDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Tải file data này xuống</button>
+        </div>
+        <div class="flex gap-2 mb-2">
           <button id="clearDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa data đã tải lên (về lại data mặc định)</button>
         </div>
         <p class="text-xs text-gray-500 mb-2">Để dùng data này trên máy khác: bấm "Tải file data này xuống" ở máy này, gửi file sang máy kia, mở tab này trên máy kia rồi chọn file đó ở mục 1.</p>
@@ -274,11 +278,100 @@
       });
     }
 
+    // ---------- Kho chung (Supabase): đồng bộ giọng giữa các máy ----------
+    // Cloud là nguồn chính khi đã cấu hình; IndexedDB giữ bản sao ở máy này.
+    let cloudVoices = null; // null = chưa kiểm tra / kho chung chưa có
+    let syncConfigured = false;
+
+    async function checkSyncStatus() {
+      try {
+        const res = await fetch("/api/sync-status");
+        const data = await readJsonSafe(res);
+        syncConfigured = !!(res.ok && data && data.configured);
+      } catch (e) {
+        syncConfigured = false;
+      }
+      const note = $("syncNote");
+      if (note) {
+        note.textContent = syncConfigured
+          ? "Kho chung đã bật — giọng lưu ở đây sẽ tự đồng bộ sang các máy khác."
+          : "Kho chung chưa bật — giọng chỉ lưu ở máy này. (Cần thêm key Supabase trên Railway để bật đồng bộ.)";
+      }
+      return syncConfigured;
+    }
+
+    async function fetchCloudVoices() {
+      try {
+        const res = await fetch("/api/voices");
+        const data = await readJsonSafe(res);
+        if (res.ok && data && Array.isArray(data.voices)) {
+          cloudVoices = data.voices.map(v => ({
+            id: "cloud-" + v.id, cloudId: v.id,
+            name: v.name, refText: v.ref_text || "",
+            fileName: v.file_name || "voice.mp3",
+            createdAt: v.created_at ? new Date(v.created_at).getTime() : 0,
+            audio: null, cloud: true,
+          }));
+          return cloudVoices;
+        }
+      } catch (e) {}
+      cloudVoices = [];
+      return cloudVoices;
+    }
+
+    async function uploadVoiceToCloud(name, refText, audioBlob, fileName) {
+      if (!syncConfigured) return null;
+      const form = new FormData();
+      form.append("audio", audioBlob, fileName || "voice.mp3");
+      form.append("name", name);
+      form.append("ref_text", refText || "");
+      try {
+        const res = await fetch("/api/voices", { method: "POST", body: form });
+        const data = await readJsonSafe(res);
+        return (res.ok && data && data.voice) ? data.voice : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function deleteVoiceFromCloud(cloudId) {
+      if (!syncConfigured || !cloudId) return;
+      try { await fetch("/api/voices/" + encodeURIComponent(cloudId), { method: "DELETE" }); } catch (e) {}
+    }
+
+    async function fetchCloudAudio(cloudId) {
+      const res = await fetch("/api/voices/" + encodeURIComponent(cloudId) + "/audio");
+      if (!res.ok) throw new Error("cloud-audio");
+      return await res.blob();
+    }
+
+    // Đưa các giọng chỉ có ở máy này lên kho chung (chạy 1 lần sau khi mở web).
+    async function syncLocalVoicesToCloud() {
+      if (!syncConfigured) return 0;
+      let n = 0;
+      try {
+        const local = await listVoices();
+        const cloudNames = new Set((cloudVoices || []).map(v => v.name));
+        for (const v of local) {
+          if (cloudNames.has(v.name)) continue;
+          const up = await uploadVoiceToCloud(v.name, v.refText, v.audio, v.fileName);
+          if (up) n++;
+        }
+      } catch (e) {}
+      return n;
+    }
+
     async function renderSavedVoices() {
       const list = $("savedList");
       try {
-        const voices = await listVoices();
-        voices.sort((a, b) => b.createdAt - a.createdAt);
+        const [local, cloud] = await Promise.all([
+          listVoices().catch(() => []),
+          syncConfigured ? fetchCloudVoices() : Promise.resolve([]),
+        ]);
+        const byName = new Map();
+        local.forEach(v => byName.set(v.name, { ...v, cloud: false }));
+        (cloud || []).forEach(v => byName.set(v.name, v)); // bản cloud thắng
+        const voices = [...byName.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         if (!voices.length) {
           list.innerHTML = '<p class="text-sm text-gray-500">Chưa có giọng nào được lưu. Clone một giọng rồi nó sẽ hiện ở đây.</p>';
           return;
@@ -289,7 +382,8 @@
           row.className = "flex items-center justify-between py-2 border-b last:border-b-0";
           const name = document.createElement("span");
           name.className = "text-sm font-medium";
-          name.textContent = v.name + " (" + new Date(v.createdAt).toLocaleDateString("vi-VN") + ")";
+          name.textContent = v.name + " (" + new Date(v.createdAt).toLocaleDateString("vi-VN") + ")"
+            + (v.cloud ? " ☁️" : " (chỉ ở máy này)");
           const btns = document.createElement("span");
           const useBtn = document.createElement("button");
           useBtn.textContent = "Dùng";
@@ -298,7 +392,11 @@
           const delBtn = document.createElement("button");
           delBtn.textContent = "Xóa";
           delBtn.className = "text-sm px-3 py-1 rounded";
-          delBtn.onclick = async () => { await deleteVoice(v.id); renderSavedVoices(); };
+          delBtn.onclick = async () => {
+            await deleteVoice(v.id);
+            if (v.cloudId) await deleteVoiceFromCloud(v.cloudId);
+            renderSavedVoices();
+          };
           btns.appendChild(useBtn);
           btns.appendChild(delBtn);
           row.appendChild(name);
@@ -312,8 +410,17 @@
 
     async function loadVoice(v) {
       setStatus($("cloneStatus"), "Đang nạp giọng đã lưu...");
+      let audioBlob = v.audio;
+      if (!audioBlob && v.cloudId) {
+        try {
+          audioBlob = await fetchCloudAudio(v.cloudId);
+        } catch (e) {
+          return setStatus($("cloneStatus"), "✗ Không tải được file giọng từ kho chung, thử lại nhé", "err");
+        }
+      }
+      if (!audioBlob) return setStatus($("cloneStatus"), "✗ Không tìm thấy file giọng này", "err");
       const form = new FormData();
-      form.append("audio", v.audio, v.fileName || "voice.mp3");
+      form.append("audio", audioBlob, v.fileName || "voice.mp3");
       form.append("name", v.name);
       form.append("ref_text", v.refText);
       try {
@@ -333,7 +440,18 @@
       }
     }
 
-    renderSavedVoices();
+    // Khởi động: kiểm tra kho chung, hiện danh sách, rồi đẩy giọng ở máy này lên kho chung.
+    checkSyncStatus().then(async () => {
+      await renderSavedVoices();
+      if (syncConfigured) {
+        const n = await syncLocalVoicesToCloud();
+        if (n > 0) {
+          await fetchCloudVoices();
+          await renderSavedVoices();
+          setStatus($("voiceBackupStatus"), "✓ Đã đồng bộ " + n + " giọng ở máy này lên kho chung", "ok");
+        }
+      }
+    });
 
     // ---------- Sao lưu / nhập giọng (đồng bộ thủ công giữa các máy) ----------
     function downloadFile(filename, blob) {
@@ -392,13 +510,15 @@
         let n = 0;
         for (const v of arr) {
           if (!v || !v.name || !v.audio || typeof v.audio !== "string" || !v.audio.startsWith("data:")) continue;
+          const blob = dataUrlToBlob(v.audio);
           await saveVoice({
             id: v.id || ("v" + Date.now() + Math.random().toString(36).slice(2, 8)),
             name: v.name, refText: v.refText || "",
             fileName: v.fileName || "voice.mp3",
             createdAt: v.createdAt || Date.now(),
-            audio: dataUrlToBlob(v.audio),
+            audio: blob,
           });
+          await uploadVoiceToCloud(v.name, v.refText || "", blob, v.fileName || "voice.mp3");
           n++;
         }
         await renderSavedVoices();
@@ -485,6 +605,8 @@
               fileName: file.name,
               createdAt: Date.now()
             });
+            // Đồng bộ lên kho chung để các máy khác cũng thấy giọng này.
+            await uploadVoiceToCloud($("voiceName").value || "My Clone", refText, file, file.name);
             renderSavedVoices();
           } catch (e) { /* lưu giọng chỉ là tiện ích thêm, lỗi thì bỏ qua */ }
         } else if (data && data.error) {
@@ -686,16 +808,45 @@
       }
     };
 
-    // ---------- Dữ liệu sản phẩm (lưu trên trình duyệt này) ----------
+    // ---------- Dữ liệu sản phẩm (lưu trên trình duyệt này + kho chung) ----------
     const DATA_KEY = "shca_product_data";
+    let cloudDataText = null; // null = chưa kiểm tra kho chung
     function getCustomData() {
       try { return localStorage.getItem(DATA_KEY) || ""; } catch (e) { return ""; }
     }
+    async function fetchCloudData() {
+      try {
+        const res = await fetch("/api/product-data");
+        const data = await readJsonSafe(res);
+        if (res.ok && data && typeof data.data === "string") {
+          cloudDataText = data.data;
+          return cloudDataText;
+        }
+      } catch (e) {}
+      cloudDataText = "";
+      return "";
+    }
+    async function putCloudData(text) {
+      if (!syncConfigured) return false;
+      try {
+        const res = await fetch("/api/product-data", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ data: text }),
+        });
+        return res.ok;
+      } catch (e) {
+        return false;
+      }
+    }
     function refreshDataNote() {
       const d = getCustomData();
+      const cloud = syncConfigured
+        ? " Kho chung đã bật — data lưu ở đây sẽ đồng bộ sang các máy khác."
+        : " Kho chung chưa bật — data chỉ lưu ở máy này.";
       $("dataActiveNote").textContent = d
-        ? "Đang dùng data bạn đã tải lên (" + d.length + " ký tự) — tab Sửa văn bản sẽ ưu tiên data này."
-        : "Chưa có data tải lên — tab Sửa văn bản đang dùng data mặc định trên web.";
+        ? "Đang dùng data bạn đã tải lên (" + d.length + " ký tự) — tab Sửa văn bản sẽ ưu tiên data này." + cloud
+        : "Chưa có data tải lên — tab Sửa văn bản đang dùng data mặc định trên web." + cloud;
       $("fixDataNote").textContent = d
         ? "Đang dùng data sản phẩm bạn đã tải lên (" + d.length + " ký tự). Đổi data ở tab Dữ liệu sản phẩm."
         : "";
@@ -716,7 +867,7 @@
       }
       e.target.value = "";
     });
-    $("saveDataBtn").onclick = () => {
+    $("saveDataBtn").onclick = async () => {
       const t = $("dataText").value.trim();
       if (!t) return alert("Chưa có dữ liệu để lưu");
       try {
@@ -725,13 +876,16 @@
         return alert("Trình duyệt không cho lưu dữ liệu (đã đầy hoặc chế độ riêng tư)");
       }
       refreshDataNote();
-      setStatus($("dataStatus"), "✓ Đã lưu " + t.length + " ký tự — tab Sửa văn bản sẽ dùng data này từ giờ", "ok");
+      const synced = await putCloudData(t);
+      setStatus($("dataStatus"), "✓ Đã lưu " + t.length + " ký tự — tab Sửa văn bản sẽ dùng data này từ giờ"
+        + (synced ? " (đã đồng bộ lên kho chung)" : syncConfigured ? " (chưa đồng bộ lên kho chung được, thử lại sau)" : ""), "ok");
     };
-    $("clearDataBtn").onclick = () => {
+    $("clearDataBtn").onclick = async () => {
       try { localStorage.removeItem(DATA_KEY); } catch (e) {}
       $("dataText").value = "";
       $("dataCount").textContent = "0";
       refreshDataNote();
+      await putCloudData("");
       setStatus($("dataStatus"), "✓ Đã xóa data tải lên — tab Sửa văn bản về lại data mặc định", "ok");
     };
     $("downloadDataBtn").onclick = () => {
@@ -759,7 +913,30 @@
         $("loadDefaultDataBtn").disabled = false;
       }
     };
+    $("loadCloudDataBtn").onclick = async () => {
+      $("loadCloudDataBtn").disabled = true;
+      setStatus($("dataStatus"), "Đang lấy data từ kho chung...");
+      try {
+        const cloud = await fetchCloudData();
+        if (cloud) {
+          $("dataText").value = cloud.slice(0, 12000);
+          $("dataCount").textContent = $("dataText").value.length;
+          try { localStorage.setItem(DATA_KEY, cloud); } catch (e) {}
+          refreshDataNote();
+          setStatus($("dataStatus"), "✓ Đã lấy data từ kho chung về máy này (" + cloud.length + " ký tự)", "ok");
+        } else {
+          setStatus($("dataStatus"), syncConfigured
+            ? "Kho chung chưa có data nào — bấm Lưu dữ liệu để đưa data máy này lên kho chung nhé"
+            : "Kho chung chưa bật — cần thêm key Supabase trên Railway để bật đồng bộ.", "err");
+        }
+      } catch (e) {
+        setStatus($("dataStatus"), "✗ Không kết nối được tới máy chủ", "err");
+      } finally {
+        $("loadCloudDataBtn").disabled = false;
+      }
+    };
     // Nạp data đã lưu (nếu có) vào ô sửa và cập nhật ghi chú.
+    // Nếu máy này chưa có data mà kho chung có thì lấy về dùng luôn.
     (function () {
       const d = getCustomData();
       if (d) {
@@ -767,6 +944,22 @@
         $("dataCount").textContent = d.length;
       }
       refreshDataNote();
+      checkSyncStatus().then(async () => {
+        if (!syncConfigured) { refreshDataNote(); return; }
+        const cloud = await fetchCloudData();
+        const local = getCustomData();
+        if (!local && cloud) {
+          $("dataText").value = cloud.slice(0, 12000);
+          $("dataCount").textContent = $("dataText").value.length;
+          try { localStorage.setItem(DATA_KEY, cloud); } catch (e) {}
+          refreshDataNote();
+          setStatus($("dataStatus"), "✓ Đã lấy data từ kho chung về máy này (" + cloud.length + " ký tự)", "ok");
+        } else if (local && cloud && local !== cloud) {
+          setStatus($("dataStatus"), "Kho chung có data khác với máy này — bấm \"Lấy data từ kho chung\" để dùng bản chung, hoặc bấm \"Lưu dữ liệu\" để đưa bản máy này lên kho chung.");
+        } else {
+          refreshDataNote();
+        }
+      });
     })();
   </script>
 </body>

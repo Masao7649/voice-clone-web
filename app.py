@@ -54,6 +54,75 @@ MAX_REF_TEXT_CHARS = 5000
 # Data sản phẩm do người dùng tải lên (tab Dữ liệu sản phẩm): tối đa 12000
 # ký tự để prompt AI không vượt giới hạn token miễn phí của Groq.
 MAX_CUSTOM_DATA_CHARS = 12000
+# Kho chung Supabase (đồng bộ giọng + data giữa các máy, gói miễn phí, không
+# cần thẻ). Cần 2 biến môi trường trên Railway: SUPABASE_URL (dạng
+# https://xxxx.supabase.co) và SUPABASE_SERVICE_KEY (key service_role trong
+# Settings → API). Server giữ key, trình duyệt không bao giờ thấy key.
+# Chưa có key thì app vẫn chạy bình thường, chỉ lưu ở từng máy.
+SUPABASE_URL = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+SUPABASE_SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY")
+SYNC_VOICES_BUCKET = "voices"
+
+
+def _sync_configured():
+    return bool(SUPABASE_URL and SUPABASE_SERVICE_KEY)
+
+
+def _sb_headers():
+    return {
+        "apikey": SUPABASE_SERVICE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+        "Content-Type": "application/json",
+    }
+
+
+def _sb_rest(method, path, params=None, json_body=None, prefer=None):
+    """Gọi Supabase PostgREST. Trả về (status, data)."""
+    headers = _sb_headers()
+    if prefer:
+        headers["Prefer"] = prefer
+    resp = requests.request(
+        method, f"{SUPABASE_URL}/rest/v1{path}",
+        headers=headers, params=params, json=json_body, timeout=30,
+    )
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    return resp.status_code, data
+
+
+def _sb_storage_upload(path, data, content_type):
+    """Upload file lên Supabase Storage. Trả về True nếu thành công."""
+    resp = requests.post(
+        f"{SUPABASE_URL}/storage/v1/object/{SYNC_VOICES_BUCKET}/{path}",
+        headers={"apikey": SUPABASE_SERVICE_KEY,
+                 "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+                 "Content-Type": content_type,
+                 "x-upsert": "true"},
+        data=data, timeout=60,
+    )
+    return resp.status_code in (200, 201)
+
+
+def _sb_storage_download(path):
+    """Tải file từ Supabase Storage. Trả về bytes hoặc None."""
+    resp = requests.get(
+        f"{SUPABASE_URL}/storage/v1/object/{SYNC_VOICES_BUCKET}/{path}",
+        headers={"apikey": SUPABASE_SERVICE_KEY,
+                 "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"},
+        timeout=60,
+    )
+    return resp.content if resp.status_code == 200 else None
+
+
+def _sb_storage_delete(path):
+    requests.delete(
+        f"{SUPABASE_URL}/storage/v1/object/{SYNC_VOICES_BUCKET}/{path}",
+        headers={"apikey": SUPABASE_SERVICE_KEY,
+                 "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"},
+        timeout=30,
+    )
 
 # Lưu tạm giọng mẫu của user (trong production nên dùng DB).
 # Fish Audio clone + đọc trong 1 lần gọi, nên bước clone ở đây chỉ lưu
@@ -664,6 +733,122 @@ def _fix_with_groq(text, custom_data=None):
 def product_data():
     """Trả về data sản phẩm mặc định để người dùng xem/sửa rồi tải lên."""
     return jsonify({"data": PRODUCT_DATA})
+
+
+# ---------- Kho chung Supabase: đồng bộ giọng + data giữa các máy ----------
+@app.route("/api/sync-status", methods=["GET"])
+def sync_status():
+    return jsonify({"configured": _sync_configured()})
+
+
+@app.route("/api/voices", methods=["GET"])
+def sync_list_voices():
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    status, data = _sb_rest(
+        "GET", "/voices",
+        params={"select": "id,name,ref_text,file_name,created_at",
+                "order": "created_at.desc"})
+    if status != 200 or not isinstance(data, list):
+        return jsonify({"error": "Không đọc được kho chung lúc này"}), 502
+    return jsonify({"voices": data})
+
+
+@app.route("/api/voices", methods=["POST"])
+def sync_upload_voice():
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    if "audio" not in request.files:
+        return jsonify({"error": "Vui lòng upload file audio"}), 400
+    audio_file = request.files["audio"]
+    if not audio_file.filename or not _allowed_file(audio_file.filename):
+        return jsonify({"error": "File audio không đúng định dạng"}), 400
+    audio_bytes = audio_file.read()
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        return jsonify({"error": "File audio tối đa 10 MB"}), 400
+    name = (request.form.get("name") or "Giọng mẫu").strip()[:100]
+    ref_text = (request.form.get("ref_text") or "").strip()[:MAX_REF_TEXT_CHARS]
+    ext = audio_file.filename.rsplit(".", 1)[1].lower()
+    storage_path = f"{uuid.uuid4().hex}.{ext}"
+    content_type = audio_file.mimetype or "audio/mpeg"
+    if not _sb_storage_upload(storage_path, audio_bytes, content_type):
+        return jsonify({"error": "Không tải file audio lên kho chung được"}), 502
+    status, data = _sb_rest(
+        "POST", "/voices",
+        json_body={"name": name, "ref_text": ref_text,
+                   "file_name": audio_file.filename,
+                   "storage_path": storage_path},
+        prefer="return=representation")
+    if status not in (200, 201) or not data:
+        _sb_storage_delete(storage_path)
+        return jsonify({"error": "Không lưu được giọng vào kho chung"}), 502
+    row = data[0] if isinstance(data, list) else data
+    return jsonify({"voice": {
+        "id": row.get("id"), "name": row.get("name"),
+        "ref_text": row.get("ref_text"), "file_name": row.get("file_name"),
+        "created_at": row.get("created_at")}})
+
+
+@app.route("/api/voices/<voice_id>", methods=["DELETE"])
+def sync_delete_voice(voice_id):
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    status, data = _sb_rest(
+        "GET", "/voices",
+        params={"select": "storage_path", "id": f"eq.{voice_id}"})
+    if status == 200 and isinstance(data, list) and data:
+        _sb_storage_delete(data[0].get("storage_path") or "")
+    _sb_rest("DELETE", "/voices", params={"id": f"eq.{voice_id}"})
+    return jsonify({"ok": True})
+
+
+@app.route("/api/voices/<voice_id>/audio", methods=["GET"])
+def sync_voice_audio(voice_id):
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    status, data = _sb_rest(
+        "GET", "/voices",
+        params={"select": "storage_path,file_name", "id": f"eq.{voice_id}"})
+    if status != 200 or not isinstance(data, list) or not data:
+        return jsonify({"error": "Không tìm thấy giọng này trong kho chung"}), 404
+    audio = _sb_storage_download(data[0].get("storage_path") or "")
+    if audio is None:
+        return jsonify({"error": "Không tải được file audio từ kho chung"}), 502
+    return send_file(BytesIO(audio),
+                     mimetype="audio/mpeg",
+                     as_attachment=False,
+                     download_name=data[0].get("file_name") or "voice.mp3")
+
+
+@app.route("/api/product-data", methods=["GET"])
+def sync_get_product_data():
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    status, data = _sb_rest(
+        "GET", "/product_data",
+        params={"select": "content,updated_at", "id": "eq.1"})
+    if status != 200 or not isinstance(data, list):
+        return jsonify({"error": "Không đọc được kho chung lúc này"}), 502
+    return jsonify({"data": data[0].get("content", "") if data else ""})
+
+
+@app.route("/api/product-data", methods=["PUT"])
+def sync_put_product_data():
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    body = request.get_json(silent=True) or {}
+    content = (body.get("data") or "").strip()
+    if len(content) > MAX_CUSTOM_DATA_CHARS:
+        return jsonify({"error": f"Data tối đa {MAX_CUSTOM_DATA_CHARS} ký tự"}), 400
+    from datetime import datetime, timezone
+    status, _data = _sb_rest(
+        "POST", "/product_data",
+        json_body={"id": 1, "content": content,
+                   "updated_at": datetime.now(timezone.utc).isoformat()},
+        prefer="resolution=merge-duplicates")
+    if status not in (200, 201):
+        return jsonify({"error": "Không lưu được data lên kho chung"}), 502
+    return jsonify({"ok": True})
 
 
 @app.route("/sw.js")
