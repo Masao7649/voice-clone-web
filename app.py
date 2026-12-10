@@ -547,7 +547,12 @@ def _apply_fix_rules(text, numbers_as_words=True):
 
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_FIX_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"]
+# llama-3.3-70b-versatile đã bị Groq ngừng phục vụ gói Free từ 16/08/2026
+# (trả 404 model_retired); model thay thế Groq chỉ định là gpt-oss.
+# gpt-oss là model suy luận: nó viết suy nghĩ trước, suy nghĩ cũng tính vào
+# max_tokens — để max_tokens thấp (1500) là nó dùng hết ngân sách để suy nghĩ
+# rồi trả về content rỗng. Cần reasoning_effort low + max_tokens lớn (4000).
+GROQ_FIX_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
 
 def _fix_with_groq(text):
@@ -568,17 +573,21 @@ def _fix_with_groq(text):
             f"DATA SẢN PHẨM:\n{PRODUCT_DATA}\n\n"
             f"VĂN BẢN CẦN SỬA:\n{text}")
     for model in GROQ_FIX_MODELS:
+        payload = {"model": model,
+                   "messages": [{"role": "system", "content": system},
+                                {"role": "user", "content": user}],
+                   "temperature": 0.1, "max_tokens": 4000}
+        if "gpt-oss" in model:
+            payload["reasoning_effort"] = "low"
         resp = requests.post(
             GROQ_CHAT_URL,
             headers={"Authorization": f"Bearer {GROQ_API_KEY}",
                      "Content-Type": "application/json"},
-            json={"model": model,
-                  "messages": [{"role": "system", "content": system},
-                               {"role": "user", "content": user}],
-                  "temperature": 0.1, "max_tokens": 1500},
-            timeout=120,
+            json=payload,
+            timeout=180,
         )
         if resp.status_code == 404:
+            print(f"[fix-text] groq model={model} status=404 (model không còn)", flush=True)
             continue  # thử model dự phòng
         if resp.status_code == 401:
             raise RuntimeError("Key Groq không đúng, kiểm tra lại GROQ_API_KEY trên Railway")
@@ -586,13 +595,21 @@ def _fix_with_groq(text):
             raise RuntimeError("Groq đang giới hạn yêu cầu, thử lại sau vài phút nhé")
         if resp.status_code != 200:
             raise RuntimeError(f"Groq trả lỗi {resp.status_code}, thử lại sau nhé")
-        content = (resp.json()["choices"][0]["message"]["content"] or "").strip()
+        choice = resp.json()["choices"][0]
+        message = choice.get("message") or {}
+        content = (message.get("content") or "").strip()
+        if not content:
+            # gpt-oss đôi khi để cả đáp án trong kênh reasoning.
+            content = (message.get("reasoning_content")
+                       or message.get("reasoning") or "").strip()
+            content = re.sub(r"</?think>", "", content).strip()
         content = re.sub(r"^```(?:\w+)?\s*", "", content)
         content = re.sub(r"\s*```$", "", content).strip()
         content = re.sub(r"^(đây là|văn bản đã sửa|bản sửa|kết quả)[^:\n]*:\s*", "",
                          content, flags=re.IGNORECASE)
         print(f"[fix-text] groq model={model} status={resp.status_code} "
-              f"content_len={len(content)}", flush=True)
+              f"finish={choice.get('finish_reason')} content_len={len(content)}",
+              flush=True)
         if not content:
             continue  # model trả về rỗng, thử model dự phòng
         return content, model
