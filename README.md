@@ -32,6 +32,15 @@ Website cho phép upload giọng nói mẫu và để AI đọc văn bản theo 
   đa 10 phút, file audio tối đa 24 MB. Văn bản lấy được có thể đưa sang ô lời
   mẫu hoặc ô văn bản đọc. Lưu ý: YouTube thỉnh thoảng giới hạn tải từ IP máy
   chủ (lỗi 429) — khi đó thử lại sau hoặc dùng link nền tảng khác.
+- **Tab "Sửa văn bản":** dán lời thoại hoặc transcript vào, web sửa chính tả,
+  sửa các từ nghe nhầm, sửa tên sản phẩm và cách dùng theo data Sinh Học Châu
+  Á (`data/sinhhocchaua-products.md`, 32 sản phẩm), bỏ chữ "spp.", và viết số
+  bằng chữ để web đọc (TTS) nhận diện dễ (6500 m² → sáu ngàn năm trăm mét
+  vuông). Hai lớp: quy tắc có sẵn (từ điển lỗi nghe nhầm, chuyển số thành chữ
+  giọng miền Nam: ngàn, lẻ, mốt, lăm) luôn chạy; AI Groq
+  (`llama-3.3-70b-versatile`, dự phòng `openai/gpt-oss-120b`, dùng key
+  `GROQ_API_KEY` đã có) sửa toàn bộ theo data khi được bật — nếu AI lỗi thì
+  tự về quy tắc. Giới hạn 3000 ký tự/lần. Văn bản đã sửa đưa được sang ô đọc.
 - Hỗ trợ tiếng Việt (Fish Audio S3 Pro: tiếng Việt Tier-2 "Fluent").
 
 ## Chạy trên máy (local)

@@ -329,6 +329,301 @@ def transcript():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+# ---------- Sửa văn bản (tab mới) ----------
+# Sửa chính tả + áp data sản phẩm Sinh Học Châu Á để văn bản hợp lý:
+# 1) Quy tắc có sẵn (luôn chạy): bỏ "spp.", sửa các lỗi nghe nhầm thường gặp,
+#    viết số bằng chữ để web đọc (TTS) nhận diện dễ.
+# 2) AI Groq (khi có key): đọc lại toàn bộ văn bản theo data sản phẩm.
+
+def _load_product_data():
+    for candidate in (
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "sinhhocchaua-products.md"),
+        "data/sinhhocchaua-products.md",
+    ):
+        try:
+            with open(candidate, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            continue
+    return ""
+
+
+PRODUCT_DATA = _load_product_data()
+
+_ONES = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
+_SCALES = ["", "ngàn", "triệu", "tỷ", "ngàn tỷ", "triệu tỷ"]
+
+
+def _read_3digits(v):
+    """Đọc số 0-999 theo giọng miền Nam (mốt, lăm, lẻ)."""
+    h, t, o = v // 100, (v // 10) % 10, v % 10
+    parts = []
+    if h:
+        parts.append(f"{_ONES[h]} trăm")
+    if t == 0 and o:
+        parts.append(f"lẻ {_ONES[o]}" if h else _ONES[o])
+    elif t == 1:
+        parts.append("mười" + (" một" if o == 1 else " lăm" if o == 5 else f" {_ONES[o]}" if o else ""))
+    elif t > 1:
+        parts.append(f"{_ONES[t]} mươi" + (" mốt" if o == 1 else " lăm" if o == 5 else f" {_ONES[o]}" if o else ""))
+    return " ".join(parts)
+
+
+def _int_to_words(n):
+    """Đọc số nguyên thành chữ (giọng miền Nam: ngàn, lẻ, mốt, lăm)."""
+    if n == 0:
+        return "không"
+    groups = []
+    while n:
+        groups.append(n % 1000)
+        n //= 1000
+    highest = max(i for i, g in enumerate(groups) if g)
+    pending = False
+    out = []
+    for i in range(highest, -1, -1):
+        v = groups[i]
+        if v == 0:
+            if i and any(groups[j] for j in range(i)):
+                pending = True
+            continue
+        need_kt = i != highest and v < 100
+        prefix = "không trăm " if (pending or need_kt) else ""
+        pending = False
+        core = f"lẻ {_ONES[v]}" if (v < 10 and i != highest) else _read_3digits(v)
+        out.append(prefix + core + (f" {_SCALES[i]}" if i else ""))
+    return " ".join(out)
+
+
+def _number_token_to_words(token):
+    """Đọc một số trong văn bản: '1.350.000' -> 'một triệu ba trăm năm mươi ngàn',
+    '6,5' -> 'sáu phẩy năm'. Dấu chấm là phân cách hàng ngàn, dấu phẩy là thập phân."""
+    t = token
+    t = re.sub(r"\.(?=\d{3}(\D|$))", "", t)  # bỏ dấu chấm phân cách hàng ngàn
+    if "," in t or "." in t:
+        sep = "," if "," in t else "."
+        whole, frac = t.split(sep, 1)
+        whole_words = _int_to_words(int(whole)) if whole else "không"
+        frac_words = " ".join(_ONES[int(c)] for c in frac if c.isdigit())
+        return f"{whole_words} phẩy {frac_words}" if frac_words else whole_words
+    return _int_to_words(int(t))
+
+
+_UNITS = {
+    "m²": "mét vuông", "m2": "mét vuông", "m³": "mét khối", "m3": "mét khối",
+    "km": "ki lô mét", "cm": "xen ti mét", "mm": "mi li mét",
+    "ml": "mi li lít", "mg": "mi li gam", "kg": "ki lô gam",
+    "ppm": "ppm", "nm": "na nô mét", "%": "phần trăm", "đ": "đồng",
+    "g": "gam", "l": "lít", "m": "mét",
+}
+_UNIT_RE = r"(?:m²|m³|km|cm|mm|ml|mg|kg|ppm|nm|%|đ|g|l|m)"
+_NUMBER_RE = re.compile(r"(\d+(?:[.,]\d+)*)([ \t]*" + _UNIT_RE + r")?(?![\wÀ-ỹ])")
+_RANGE_RE = re.compile(r"(\d+(?:[.,]\d+)*)\s*[–—-]\s*(\d+(?:[.,]\d+)*)")
+
+
+def _convert_numbers_in_text(text):
+    """Viết mọi con số trong văn bản thành chữ (kèm đơn vị nếu có)."""
+    placeholders = {}
+
+    def letter_code(i):
+        # Mã chỉ gồm chữ cái (không chứa số) để regex số không chạm vào được.
+        code = ""
+        i += 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            code = chr(65 + r) + code
+        return code
+
+    def protect(pattern, label):
+        def repl(m):
+            key = f"\x00{label}{letter_code(len(placeholders))}\x00"
+            placeholders[key] = m.group(0)
+            return key
+        return re.sub(pattern, repl, text)
+
+    # Bảo vệ tên sản phẩm có số và ký hiệu khoa học khỏi bị đổi thành chữ.
+    text = protect(r"Super 888", "P")
+    text = protect(r"\d+\s*×\s*10[⁰¹²³⁴⁵⁶⁷⁸⁹]+", "S")
+    text = protect(r"\d+\s*x\s*10\^\d+", "S")
+    text = protect(r"\d+\s*/\s*\d+", "F")
+
+    def range_repl(m):
+        return f"{_number_token_to_words(m.group(1))} đến {_number_token_to_words(m.group(2))}"
+    text = _RANGE_RE.sub(range_repl, text)
+
+    def num_repl(m):
+        words = _number_token_to_words(m.group(1))
+        unit = (m.group(2) or "").strip()
+        if unit:
+            words += " " + _UNITS[unit]
+        return words
+    text = _NUMBER_RE.sub(num_repl, text)
+
+    for key, val in placeholders.items():
+        text = text.replace(key, val)
+    return text
+
+
+# Các lỗi nghe nhầm / viết sai thường gặp trong lời thoại và transcript.
+_FIX_DICT = [
+    ("cho to mi âm", "Chaetomium"),
+    ("nắm đói kháng", "nấm đối kháng"),
+    ("nắm bệnh", "nấm bệnh"),
+    ("tứ góc", "tưới gốc"),
+    ("thói rễ", "thối rễ"),
+    ("thói cũ", "thối thân"),
+    ("thói thân", "thối thân"),
+    ("xẹo", "sẹo"),
+    ("kích rỡi", "kích rễ"),
+    ("tổng dư", "tồn dư"),
+    ("gaha", "ra hoa"),
+    ("chở giá", "trợ giá"),
+    ("vô hà", "giỏ hàng"),
+    ("mà nhê", "magie"),
+    ("bo kém", "bo, kẽm"),
+    ("axit phân vít", "axit fulvic"),
+    ("cách nha", "cách nhau"),
+    ("chồng ra màu", "trồng rau màu"),
+    ("dếp", "đắt"),
+    ("nau nuôi", "Nano"),
+    ("thù nhanh", "thấm nhanh"),
+    ("đồng mìn", "đòng mình"),
+    ("tháng thư", "thán thư"),
+    ("tính bay", "tiêu diệt"),
+    ("neora", "NEORA"),
+    ("amium", "Amium"),
+    ("super 888", "Super 888"),
+    ("topcin", "Topcin+"),
+    ("bash & sat", "Bash & Sat"),
+    ("nano bạc", "Nano Bạc"),
+    ("giáp đồng", "Giáp Đồng"),
+    ("trichoderma", "Trichoderma"),
+    ("triray", "TRIRAY"),
+    ("metar", "Metar"),
+    ("disa", "Disa"),
+    ("fygo", "Fygo"),
+    ("kila", "Kila"),
+    ("kido", "Kido"),
+    ("kira", "Kira"),
+    ("kitox", "Kitox"),
+    ("paver", "Paver"),
+    ("mofi", "Mofi"),
+    ("mela", "MELA"),
+    ("flora", "FLORA"),
+    ("stopa", "STOPA"),
+    ("biota", "BIOTA"),
+    ("butaa", "BUTAA"),
+    ("doping", "Doping"),
+    ("asia pro", "ASIA Pro"),
+    ("xô vi sinh", "Xô vi sinh"),
+    ("can vi sinh", "Can vi sinh"),
+]
+
+
+def _apply_fix_rules(text, numbers_as_words=True):
+    """Áp quy tắc sửa có sẵn, trả về (text đã sửa, danh sách thay đổi)."""
+    changes = []
+    # Bỏ "spp." sau tên vi sinh vật (giữ dấu chấm cuối câu nếu có).
+    new_text, n = re.subn(r"\s+spp\.$", ".", text)
+    if n:
+        text, changes = new_text, changes + ["đã bỏ chữ spp."]
+    new_text, n = re.subn(r"\s+spp\.?(?=[,\s])", "", text)
+    if n:
+        text, changes = new_text, changes + ["đã bỏ chữ spp."]
+    for wrong, right in _FIX_DICT:
+        pattern = re.compile(r"\b" + re.escape(wrong) + r"\b", re.IGNORECASE)
+        new_text, n = pattern.subn(right, text)
+        if n:
+            text = new_text
+            changes.append(f"{wrong} → {right}")
+    if numbers_as_words:
+        new_text = _convert_numbers_in_text(text)
+        if new_text != text:
+            text = new_text
+            changes.append("số đã viết bằng chữ")
+    return text, changes
+
+
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_FIX_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"]
+
+
+def _fix_with_groq(text):
+    """Nhờ AI Groq sửa văn bản theo data sản phẩm. Trả về (text, model)."""
+    if not GROQ_API_KEY:
+        return None, None
+    system = ("Bạn là biên tập viên chuyên sửa lời thoại bán hàng nông nghiệp "
+              "giọng miền Tây. Chỉ trả về văn bản đã sửa, không giải thích, "
+              "không thêm lời dẫn, không thêm tiêu đề.")
+    user = ("Sửa văn bản dưới đây cho đúng chính tả, đúng ngữ pháp, đúng tên "
+            "sản phẩm, thành phần và cách dùng theo data sản phẩm. Giữ giọng miền "
+            "Tây tự nhiên, gần gũi, xưng hô em – anh chị – bà con. Giữ nguyên các "
+            "số đã viết bằng chữ, không viết lại thành số. Bỏ chữ \"spp.\" sau tên "
+            "vi sinh vật. Giữ nguyên ý và độ dài tương đối, đừng thêm thông tin "
+            "mới ngoài data. Chỉ sửa tên sản phẩm khi chắc chắn theo data; nếu "
+            "không chắc thì giữ nguyên tên gốc.\n\n"
+            f"DATA SẢN PHẨM:\n{PRODUCT_DATA}\n\n"
+            f"VĂN BẢN CẦN SỬA:\n{text}")
+    for model in GROQ_FIX_MODELS:
+        resp = requests.post(
+            GROQ_CHAT_URL,
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}",
+                     "Content-Type": "application/json"},
+            json={"model": model,
+                  "messages": [{"role": "system", "content": system},
+                               {"role": "user", "content": user}],
+                  "temperature": 0.1, "max_tokens": 1500},
+            timeout=120,
+        )
+        if resp.status_code == 404:
+            continue  # thử model dự phòng
+        if resp.status_code == 401:
+            raise RuntimeError("Key Groq không đúng, kiểm tra lại GROQ_API_KEY trên Railway")
+        if resp.status_code == 429:
+            raise RuntimeError("Groq đang giới hạn yêu cầu, thử lại sau vài phút nhé")
+        if resp.status_code != 200:
+            raise RuntimeError(f"Groq trả lỗi {resp.status_code}, thử lại sau nhé")
+        content = (resp.json()["choices"][0]["message"]["content"] or "").strip()
+        content = re.sub(r"^```(?:\w+)?\s*", "", content)
+        content = re.sub(r"\s*```$", "", content).strip()
+        content = re.sub(r"^(đây là|văn bản đã sửa|bản sửa|kết quả)[^:\n]*:\s*", "",
+                         content, flags=re.IGNORECASE)
+        return content, model
+    raise RuntimeError("Model Groq không khả dụng lúc này, thử lại sau nhé")
+
+
+@app.route("/fix-text", methods=["POST"])
+def fix_text():
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "Vui lòng nhập văn bản cần sửa"}), 400
+    if len(text) > 3000:
+        return jsonify({"error": "Văn bản tối đa 3000 ký tự, chia nhỏ ra sửa từng đoạn nhé"}), 400
+    use_ai = data.get("use_ai", True)
+    numbers_as_words = data.get("numbers_as_words", True)
+
+    method = "rules"
+    note = ""
+    fixed = text
+    if use_ai:
+        try:
+            ai_text, _model = _fix_with_groq(text)
+            if ai_text:
+                fixed = ai_text
+                method = "ai"
+        except RuntimeError as exc:
+            note = str(exc) + " — đã sửa bằng quy tắc có sẵn."
+        except Exception:
+            note = "Không gọi được AI lúc này — đã sửa bằng quy tắc có sẵn."
+    fixed, changes = _apply_fix_rules(fixed, numbers_as_words=numbers_as_words)
+    if method == "ai" and not note:
+        note = "Đã sửa bằng AI (Groq) theo data sản phẩm Sinh Học Châu Á."
+    elif method == "rules" and not note:
+        note = ("Đã sửa bằng quy tắc có sẵn."
+                + ("" if GROQ_API_KEY else " (Chưa có key Groq nên chưa dùng AI.)"))
+    return jsonify({"text": fixed, "method": method, "changes": changes, "note": note})
+
+
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "5000"))
     debug = os.getenv("FLASK_DEBUG", "false").lower() == "true"

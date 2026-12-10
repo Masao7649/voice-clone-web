@@ -25,7 +25,8 @@
     <!-- Tabs -->
     <div class="flex mb-6">
       <button id="tabBtnClone" class="flex-1 py-2 rounded-l font-semibold transition">Clone giọng</button>
-      <button id="tabBtnTranscript" class="flex-1 py-2 rounded-r font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy văn bản từ video</button>
+      <button id="tabBtnTranscript" class="flex-1 py-2 font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy văn bản từ video</button>
+      <button id="tabBtnFix" class="flex-1 py-2 rounded-r font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Sửa văn bản</button>
     </div>
 
     <div id="tab-clone">
@@ -99,6 +100,39 @@
         </div>
       </div>
     </div><!-- /tab-transcript -->
+
+    <!-- Tab: Sửa văn bản -->
+    <div id="tab-fix" hidden>
+      <div class="card rounded-lg p-6 mb-6">
+        <h2 class="text-xl font-semibold mb-4">Sửa văn bản</h2>
+        <p class="text-sm text-gray-600 mb-4">Dán lời thoại hoặc văn bản lấy từ video vào đây. Web sẽ sửa chính tả, sửa các từ nghe nhầm, sửa tên sản phẩm và cách dùng theo data Sinh Học Châu Á, bỏ chữ "spp.", và viết số bằng chữ để web đọc cho dễ. Tối đa 3000 ký tự/lần.</p>
+        <textarea id="fixInput" rows="8" maxlength="3000" placeholder="Dán văn bản cần sửa vào đây..."
+          class="w-full rounded px-4 py-3 mb-1 resize-none"></textarea>
+        <p class="text-xs text-gray-500 text-right mb-4"><span id="fixInputCount">0</span>/3000 ký tự</p>
+        <label class="flex items-center gap-2 text-sm mb-2">
+          <input type="checkbox" id="fixNumbers" checked> Viết số bằng chữ (6500 m² → sáu ngàn năm trăm mét vuông)
+        </label>
+        <label class="flex items-center gap-2 text-sm mb-4">
+          <input type="checkbox" id="fixUseAi" checked> Dùng AI sửa theo data sản phẩm (cần key Groq, đã có trên web)
+        </label>
+        <button id="fixBtn" class="w-full py-3 rounded font-semibold transition">
+          Sửa văn bản
+        </button>
+        <p id="fixStatus" class="mt-3 text-sm text-center"></p>
+      </div>
+
+      <div class="card rounded-lg p-6">
+        <h2 class="text-xl font-semibold mb-4">Văn bản đã sửa</h2>
+        <textarea id="fixOutput" rows="8" placeholder="Văn bản sau khi sửa sẽ hiện ở đây..."
+          class="w-full rounded px-4 py-3 mb-1 resize-none"></textarea>
+        <p class="text-xs text-gray-500 text-right mb-2"><span id="fixOutputCount">0</span> ký tự</p>
+        <p id="fixChanges" class="text-xs text-gray-500 mb-4"></p>
+        <div class="flex gap-2">
+          <button id="useFixAsSpeakBtn" class="flex-1 py-2 rounded font-semibold transition">Dùng làm văn bản đọc</button>
+          <button id="copyFixBtn" class="flex-1 py-2 rounded font-semibold transition">Sao chép</button>
+        </div>
+      </div>
+    </div><!-- /tab-fix -->
 
     <p class="text-xs text-gray-500 text-center mt-8">Chỉ dùng giọng nói khi có sự đồng ý của người sở hữu. Không dùng để giả mạo hoặc lừa đảo.</p>
   </div>
@@ -377,17 +411,19 @@
     };
 
     // ---------- Tabs ----------
+    const TABS = ["clone", "transcript", "fix"];
     function showTab(which) {
-      const clone = which === "clone";
-      $("tab-clone").hidden = !clone;
-      $("tab-transcript").hidden = clone;
-      $("tabBtnClone").style.background = clone ? "#000000" : "#ffffff";
-      $("tabBtnClone").style.color = clone ? "#ffffff" : "#000000";
-      $("tabBtnTranscript").style.background = clone ? "#ffffff" : "#000000";
-      $("tabBtnTranscript").style.color = clone ? "#000000" : "#ffffff";
+      TABS.forEach(name => {
+        $("tab-" + name).hidden = name !== which;
+        const btn = $("tabBtn" + name.charAt(0).toUpperCase() + name.slice(1));
+        const active = name === which;
+        btn.style.background = active ? "#000000" : "#ffffff";
+        btn.style.color = active ? "#ffffff" : "#000000";
+      });
     }
     $("tabBtnClone").onclick = () => showTab("clone");
     $("tabBtnTranscript").onclick = () => showTab("transcript");
+    $("tabBtnFix").onclick = () => showTab("fix");
     showTab("clone");
 
     // ---------- Lấy văn bản từ video ----------
@@ -455,6 +491,71 @@
         $("transcriptText").select();
         document.execCommand("copy");
         setStatus($("transcriptStatus"), "✓ Đã sao chép văn bản", "ok");
+      }
+    };
+
+    // ---------- Sửa văn bản ----------
+    $("fixInput").addEventListener("input", (e) => {
+      $("fixInputCount").textContent = e.target.value.length;
+    });
+    $("fixOutput").addEventListener("input", (e) => {
+      $("fixOutputCount").textContent = e.target.value.length;
+    });
+
+    $("fixBtn").onclick = async () => {
+      const text = $("fixInput").value.trim();
+      if (!text) return alert("Vui lòng nhập văn bản cần sửa");
+      $("fixBtn").disabled = true;
+      setStatus($("fixStatus"), "Đang sửa văn bản... (AI sửa có thể mất khoảng 1 phút)");
+      try {
+        const res = await fetchRetry("/fix-text", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            use_ai: $("fixUseAi").checked,
+            numbers_as_words: $("fixNumbers").checked
+          })
+        });
+        const data = await readJsonSafe(res);
+        if (res.ok && data && data.text) {
+          $("fixOutput").value = data.text;
+          $("fixOutputCount").textContent = data.text.length;
+          $("fixChanges").textContent = (data.changes && data.changes.length
+            ? "Đã sửa: " + data.changes.join("; ") + ". "
+            : "") + (data.note || "");
+          setStatus($("fixStatus"), "✓ Đã sửa xong", "ok");
+        } else if (data && data.error) {
+          setStatus($("fixStatus"), "✗ " + data.error, "err");
+        } else {
+          setStatus($("fixStatus"), "✗ Máy chủ đang tỉnh lại, bấm lại sau vài giây nhé", "err");
+        }
+      } catch (e) {
+        setStatus($("fixStatus"), "✗ Không kết nối được tới máy chủ, kiểm tra mạng rồi bấm lại nhé", "err");
+      } finally {
+        $("fixBtn").disabled = false;
+      }
+    };
+
+    $("useFixAsSpeakBtn").onclick = () => {
+      const t = $("fixOutput").value.trim();
+      if (!t) return alert("Chưa có văn bản để dùng");
+      $("text").value = t.slice(0, 2000);
+      $("charCount").textContent = $("text").value.length;
+      showTab("clone");
+      setStatus($("resultStatus"), "Đã đưa văn bản đã sửa vào ô đọc (tối đa 2000 ký tự) — clone giọng rồi bấm Đọc văn bản nhé");
+    };
+
+    $("copyFixBtn").onclick = async () => {
+      const t = $("fixOutput").value;
+      if (!t) return alert("Chưa có văn bản để sao chép");
+      try {
+        await navigator.clipboard.writeText(t);
+        setStatus($("fixStatus"), "✓ Đã sao chép văn bản", "ok");
+      } catch (e) {
+        $("fixOutput").select();
+        document.execCommand("copy");
+        setStatus($("fixStatus"), "✓ Đã sao chép văn bản", "ok");
       }
     };
   </script>
