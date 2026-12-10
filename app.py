@@ -89,6 +89,11 @@ def _sb_rest(method, path, params=None, json_body=None, prefer=None):
         data = resp.json()
     except ValueError:
         data = None
+    if resp.status_code >= 400:
+        # Ghi log để chẩn đoán (không ghi key). Thường gặp: 401 = key sai,
+        # 404 = URL sai hoặc bảng chưa có, 403 = RLS chặn (key anon).
+        print(f"[sync] rest {method} {path} status={resp.status_code} "
+              f"body={resp.text[:200]}", flush=True)
     return resp.status_code, data
 
 
@@ -102,6 +107,9 @@ def _sb_storage_upload(path, data, content_type):
                  "x-upsert": "true"},
         data=data, timeout=60,
     )
+    if resp.status_code not in (200, 201):
+        print(f"[sync] storage upload {path} status={resp.status_code} "
+              f"body={resp.text[:200]}", flush=True)
     return resp.status_code in (200, 201)
 
 
