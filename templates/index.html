@@ -47,7 +47,10 @@
       <input type="file" id="audioFile" accept="audio/*" class="w-full mb-4 text-sm p-2 rounded">
       <input type="text" id="voiceName" placeholder="Tên giọng (tuỳ chọn)" maxlength="100" class="w-full rounded px-4 py-2 mb-4">
       <textarea id="refText" rows="2" maxlength="5000" placeholder="Đoạn mẫu nói gì? Gõ đúng lời trong file audio, ví dụ: Xin chào, tôi tên là An."
-        class="w-full rounded px-4 py-2 mb-4 resize-none"></textarea>
+        class="w-full rounded px-4 py-2 mb-1 resize-none"></textarea>
+      <div class="flex justify-end mb-4">
+        <button id="clearRefTextBtn" type="button" class="text-xs px-2 py-1 rounded" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa lời mẫu</button>
+      </div>
       <p class="text-xs text-gray-500 mb-4 -mt-2">Fish Audio cần biết chính xác lời trong đoạn mẫu để clone đúng giọng. Đoạn mẫu càng dài thì ghi càng nhiều lời (tối đa 5000 ký tự).</p>
       <button id="cloneBtn" class="w-full py-3 rounded font-semibold transition">
         Clone giọng nói
@@ -75,7 +78,10 @@
       <h2 class="text-xl font-semibold mb-4">2. Nhập văn bản cần đọc</h2>
       <textarea id="text" rows="5" maxlength="2000" placeholder="Xin chào, đây là giọng nói được clone từ file mẫu của bạn..."
         class="w-full rounded px-4 py-3 mb-1 resize-none"></textarea>
-      <p class="text-xs text-gray-500 text-right mb-4"><span id="charCount">0</span>/2000 ký tự</p>
+      <div class="flex items-center justify-between mb-4">
+        <button id="clearTextBtn" type="button" class="text-sm px-3 py-1 rounded" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa văn bản</button>
+        <p class="text-xs text-gray-500 text-right"><span id="charCount">0</span>/2000 ký tự</p>
+      </div>
       <p class="text-xs text-gray-500 mb-4">Văn bản dài được tự chia thành từng đoạn 500 ký tự và tạo song song cho nhanh. Gói miễn phí chờ khoảng 1-2 phút, bạn cứ để trang chạy.</p>
       <button id="speakBtn" class="w-full py-3 rounded font-semibold transition" disabled>
         Đọc văn bản
@@ -573,6 +579,17 @@
     $("text").addEventListener("input", (e) => {
       $("charCount").textContent = e.target.value.length;
     });
+
+    // Nút xóa nhanh văn bản (đỡ phải xóa tay từng chữ trên điện thoại).
+    $("clearTextBtn").onclick = () => {
+      $("text").value = "";
+      $("charCount").textContent = "0";
+      $("text").focus();
+    };
+    $("clearRefTextBtn").onclick = () => {
+      $("refText").value = "";
+      $("refText").focus();
+    };
 
     $("cloneBtn").onclick = async () => {
       const file = $("audioFile").files[0];
