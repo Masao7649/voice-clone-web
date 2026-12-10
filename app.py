@@ -476,6 +476,9 @@ _FIX_DICT = [
     ("kích rỡi", "kích rễ"),
     ("tổng dư", "tồn dư"),
     ("gaha", "ra hoa"),
+    ("giai đoạn gạ", "giai đoạn ra hoa"),
+    ("tỷ lệ gạ", "tỷ lệ ra hoa"),
+    ("cây gạ", "cây ra hoa"),
     ("chở giá", "trợ giá"),
     ("vô hà", "giỏ hàng"),
     ("mà nhê", "magie"),
@@ -554,12 +557,13 @@ def _fix_with_groq(text):
     system = ("Bạn là biên tập viên chuyên sửa lời thoại bán hàng nông nghiệp "
               "giọng miền Tây. Chỉ trả về văn bản đã sửa, không giải thích, "
               "không thêm lời dẫn, không thêm tiêu đề.")
-    user = ("Sửa văn bản dưới đây cho đúng chính tả, đúng ngữ pháp, đúng tên "
-            "sản phẩm, thành phần và cách dùng theo data sản phẩm. Giữ giọng miền "
-            "Tây tự nhiên, gần gũi, xưng hô em – anh chị – bà con. Giữ nguyên các "
-            "số đã viết bằng chữ, không viết lại thành số. Bỏ chữ \"spp.\" sau tên "
-            "vi sinh vật. Giữ nguyên ý và độ dài tương đối, đừng thêm thông tin "
-            "mới ngoài data. Chỉ sửa tên sản phẩm khi chắc chắn theo data; nếu "
+    user = ("Sửa văn bản dưới đây. CHỈ sửa lỗi chính tả, lỗi nghe nhầm và tên "
+            "sản phẩm theo data. Giữ nguyên từng câu, giữ nguyên mọi chi tiết "
+            "(liều lượng, giỏ hàng, trợ giá, phi 200 lít...). KHÔNG được thêm "
+            "thành phần hay công dụng không có trong data. KHÔNG được gộp câu "
+            "hay viết lại câu. Giữ giọng miền Tây tự nhiên, gần gũi, xưng hô "
+            "em – anh chị – bà con. Giữ nguyên các số đã viết bằng chữ, không "
+            "viết lại thành số. Bỏ chữ \"spp.\" sau tên vi sinh vật. Nếu một từ "
             "không chắc thì giữ nguyên tên gốc.\n\n"
             f"DATA SẢN PHẨM:\n{PRODUCT_DATA}\n\n"
             f"VĂN BẢN CẦN SỬA:\n{text}")

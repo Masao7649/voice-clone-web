@@ -506,7 +506,7 @@
       const text = $("fixInput").value.trim();
       if (!text) return alert("Vui lòng nhập văn bản cần sửa");
       $("fixBtn").disabled = true;
-      setStatus($("fixStatus"), "Đang sửa văn bản... (AI sửa có thể mất khoảng 1 phút)");
+      setStatus($("fixStatus"), "Đang sửa văn bản... (AI sửa có thể mất 1-3 phút, cứ để web chạy)");
       try {
         const res = await fetchRetry("/fix-text", {
           method: "POST",
