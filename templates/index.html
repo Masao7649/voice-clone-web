@@ -33,7 +33,8 @@
     <div class="flex mb-6">
       <button id="tabBtnClone" class="flex-1 py-2 rounded-l font-semibold transition">Clone giọng</button>
       <button id="tabBtnTranscript" class="flex-1 py-2 font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy văn bản từ video</button>
-      <button id="tabBtnFix" class="flex-1 py-2 rounded-r font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Sửa văn bản</button>
+      <button id="tabBtnFix" class="flex-1 py-2 font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Sửa văn bản</button>
+      <button id="tabBtnData" class="flex-1 py-2 rounded-r font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Dữ liệu sản phẩm</button>
     </div>
 
     <div id="tab-clone">
@@ -122,6 +123,7 @@
         <label class="flex items-center gap-2 text-sm mb-4">
           <input type="checkbox" id="fixUseAi" checked> Dùng AI sửa theo data sản phẩm (cần key Groq, đã có trên web)
         </label>
+        <p id="fixDataNote" class="text-xs text-gray-500 mb-4"></p>
         <button id="fixBtn" class="w-full py-3 rounded font-semibold transition">
           Sửa văn bản
         </button>
@@ -140,6 +142,26 @@
         </div>
       </div>
     </div><!-- /tab-fix -->
+
+    <div id="tab-data" hidden>
+      <div class="card rounded-lg p-6 mb-6">
+        <h2 class="text-xl font-semibold mb-4">Dữ liệu sản phẩm</h2>
+        <p class="text-sm text-gray-600 mb-4">Tải lên thành phần và công dụng đúng của từng sản phẩm để tab Sửa văn bản dùng đúng data của bạn. Data được lưu ngay trên trình duyệt này và gửi kèm mỗi lần sửa (ưu tiên hơn data mặc định trên web). Tối đa 12000 ký tự.</p>
+        <label class="block text-sm font-semibold mb-2">1. Chọn file data (.txt, .md, .csv)</label>
+        <input type="file" id="dataFile" accept=".txt,.md,.csv,text/plain,text/markdown" class="w-full mb-4 text-sm p-2 rounded">
+        <label class="block text-sm font-semibold mb-2">2. Hoặc dán / sửa trực tiếp tại đây</label>
+        <textarea id="dataText" rows="10" maxlength="12000" placeholder="Mỗi sản phẩm một dòng, ví dụ:&#10;NEORA: Siêu đậu trái, dai chắc cuống, chống rụng hoa và trái non. Thành phần: CaO 2%, Mo, Zn, Cu, Fe, Mn, B. Cách dùng: 1 chai pha 200 lít nước, phun 7 ngày/lần.&#10;Amium: Phân bón lá hữu cơ. Thành phần: Amino acid 20%, Fulvic acid 5%..."
+          class="w-full rounded px-4 py-3 mb-1 resize-none"></textarea>
+        <p class="text-xs text-gray-500 text-right mb-4"><span id="dataCount">0</span>/12000 ký tự</p>
+        <div class="flex gap-2 mb-2">
+          <button id="saveDataBtn" class="flex-1 py-2 rounded font-semibold transition">Lưu dữ liệu</button>
+          <button id="loadDefaultDataBtn" class="flex-1 py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Lấy data mặc định về sửa</button>
+        </div>
+        <button id="clearDataBtn" class="w-full py-2 rounded font-semibold transition" style="background:#ffffff;color:#000000;border:1px solid #000000">Xóa data đã tải lên (về lại data mặc định)</button>
+        <p id="dataStatus" class="mt-3 text-sm text-center"></p>
+        <p id="dataActiveNote" class="mt-2 text-xs text-gray-500 text-center"></p>
+      </div>
+    </div><!-- /tab-data -->
 
     <p class="text-xs text-gray-500 text-center mt-8">Chỉ dùng giọng nói khi có sự đồng ý của người sở hữu. Không dùng để giả mạo hoặc lừa đảo.</p>
   </div>
@@ -418,7 +440,7 @@
     };
 
     // ---------- Tabs ----------
-    const TABS = ["clone", "transcript", "fix"];
+    const TABS = ["clone", "transcript", "fix", "data"];
     function showTab(which) {
       TABS.forEach(name => {
         $("tab-" + name).hidden = name !== which;
@@ -431,6 +453,7 @@
     $("tabBtnClone").onclick = () => showTab("clone");
     $("tabBtnTranscript").onclick = () => showTab("transcript");
     $("tabBtnFix").onclick = () => showTab("fix");
+    $("tabBtnData").onclick = () => showTab("data");
     showTab("clone");
 
     // ---------- Lấy văn bản từ video ----------
@@ -521,7 +544,8 @@
           body: JSON.stringify({
             text,
             use_ai: $("fixUseAi").checked,
-            numbers_as_words: $("fixNumbers").checked
+            numbers_as_words: $("fixNumbers").checked,
+            custom_data: getCustomData()
           })
         });
         const data = await readJsonSafe(res);
@@ -565,6 +589,83 @@
         setStatus($("fixStatus"), "✓ Đã sao chép văn bản", "ok");
       }
     };
+
+    // ---------- Dữ liệu sản phẩm (lưu trên trình duyệt này) ----------
+    const DATA_KEY = "shca_product_data";
+    function getCustomData() {
+      try { return localStorage.getItem(DATA_KEY) || ""; } catch (e) { return ""; }
+    }
+    function refreshDataNote() {
+      const d = getCustomData();
+      $("dataActiveNote").textContent = d
+        ? "Đang dùng data bạn đã tải lên (" + d.length + " ký tự) — tab Sửa văn bản sẽ ưu tiên data này."
+        : "Chưa có data tải lên — tab Sửa văn bản đang dùng data mặc định trên web.";
+      $("fixDataNote").textContent = d
+        ? "Đang dùng data sản phẩm bạn đã tải lên (" + d.length + " ký tự). Đổi data ở tab Dữ liệu sản phẩm."
+        : "";
+    }
+    $("dataText").addEventListener("input", (e) => {
+      $("dataCount").textContent = e.target.value.length;
+    });
+    $("dataFile").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const t = await f.text();
+        $("dataText").value = t.slice(0, 12000);
+        $("dataCount").textContent = $("dataText").value.length;
+        setStatus($("dataStatus"), "✓ Đã đọc file " + f.name + " (" + $("dataText").value.length + " ký tự) — bấm Lưu dữ liệu để dùng nhé");
+      } catch (err) {
+        setStatus($("dataStatus"), "✗ Không đọc được file này", "err");
+      }
+      e.target.value = "";
+    });
+    $("saveDataBtn").onclick = () => {
+      const t = $("dataText").value.trim();
+      if (!t) return alert("Chưa có dữ liệu để lưu");
+      try {
+        localStorage.setItem(DATA_KEY, t);
+      } catch (e) {
+        return alert("Trình duyệt không cho lưu dữ liệu (đã đầy hoặc chế độ riêng tư)");
+      }
+      refreshDataNote();
+      setStatus($("dataStatus"), "✓ Đã lưu " + t.length + " ký tự — tab Sửa văn bản sẽ dùng data này từ giờ", "ok");
+    };
+    $("clearDataBtn").onclick = () => {
+      try { localStorage.removeItem(DATA_KEY); } catch (e) {}
+      $("dataText").value = "";
+      $("dataCount").textContent = "0";
+      refreshDataNote();
+      setStatus($("dataStatus"), "✓ Đã xóa data tải lên — tab Sửa văn bản về lại data mặc định", "ok");
+    };
+    $("loadDefaultDataBtn").onclick = async () => {
+      $("loadDefaultDataBtn").disabled = true;
+      setStatus($("dataStatus"), "Đang lấy data mặc định...");
+      try {
+        const res = await fetchRetry("/product-data");
+        const data = await readJsonSafe(res);
+        if (res.ok && data && data.data) {
+          $("dataText").value = data.data.slice(0, 12000);
+          $("dataCount").textContent = $("dataText").value.length;
+          setStatus($("dataStatus"), "✓ Đã lấy data mặc định về ô sửa — bạn sửa lại rồi bấm Lưu dữ liệu nhé", "ok");
+        } else {
+          setStatus($("dataStatus"), "✗ Không lấy được data mặc định lúc này", "err");
+        }
+      } catch (e) {
+        setStatus($("dataStatus"), "✗ Không kết nối được tới máy chủ", "err");
+      } finally {
+        $("loadDefaultDataBtn").disabled = false;
+      }
+    };
+    // Nạp data đã lưu (nếu có) vào ô sửa và cập nhật ghi chú.
+    (function () {
+      const d = getCustomData();
+      if (d) {
+        $("dataText").value = d;
+        $("dataCount").textContent = d.length;
+      }
+      refreshDataNote();
+    })();
   </script>
 </body>
 </html>

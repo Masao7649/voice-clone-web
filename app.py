@@ -51,6 +51,9 @@ MAX_TEXT_CHARS = 2000
 # Bản ghi lời của đoạn mẫu: Fish Audio không công bố giới hạn cụ thể,
 # nới lên 5000 ký tự để đoạn mẫu dài (vài phút) vẫn ghi đủ lời.
 MAX_REF_TEXT_CHARS = 5000
+# Data sản phẩm do người dùng tải lên (tab Dữ liệu sản phẩm): tối đa 12000
+# ký tự để prompt AI không vượt giới hạn token miễn phí của Groq.
+MAX_CUSTOM_DATA_CHARS = 12000
 
 # Lưu tạm giọng mẫu của user (trong production nên dùng DB).
 # Fish Audio clone + đọc trong 1 lần gọi, nên bước clone ở đây chỉ lưu
@@ -523,7 +526,29 @@ _FIX_DICT = [
 ]
 
 
-def _apply_fix_rules(text, numbers_as_words=True):
+def _extract_product_names(custom_data):
+    """Lấy tên sản phẩm từ data người dùng tải lên để chuẩn hoá cách viết.
+    Nhận dạng dòng kiểu 'NEORA: ...', '- NEORA: ...', 'NEORA - ...'.
+    Trả về dict {tên viết thường: tên chuẩn}."""
+    names = {}
+    if not custom_data:
+        return names
+    for line in custom_data.splitlines():
+        line = line.strip().lstrip("-*•\t ").strip()
+        m = re.match(r"^([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9 .&+()/-]{0,40}?)\s*[:\-–—]\s+\S", line)
+        if not m:
+            continue
+        name = m.group(1).strip()
+        # Tên sản phẩm thường có chữ hoa hoặc chữ số, bỏ các cụm câu dài.
+        if len(name) < 2 or len(name.split()) > 4:
+            continue
+        if not re.search(r"[A-ZÀ-Ỹ0-9]", name):
+            continue
+        names[name.lower()] = name
+    return names
+
+
+def _apply_fix_rules(text, numbers_as_words=True, extra_names=None):
     """Áp quy tắc sửa có sẵn, trả về (text đã sửa, danh sách thay đổi)."""
     changes = []
     # Bỏ "spp." sau tên vi sinh vật (giữ dấu chấm cuối câu nếu có).
@@ -539,6 +564,14 @@ def _apply_fix_rules(text, numbers_as_words=True):
         if n:
             text = new_text
             changes.append(f"{wrong} → {right}")
+    # Tên sản phẩm trong data người dùng tải lên được chuẩn hoá cách viết.
+    if extra_names:
+        for lower, canonical in extra_names.items():
+            pattern = re.compile(r"\b" + re.escape(lower) + r"\b", re.IGNORECASE)
+            new_text, n = pattern.subn(canonical, text)
+            if n:
+                text = new_text
+                changes.append(f"tên sản phẩm {canonical}")
     if numbers_as_words:
         new_text = _convert_numbers_in_text(text)
         if new_text != text:
@@ -556,13 +589,20 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_FIX_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
 
-def _fix_with_groq(text):
-    """Nhờ AI Groq sửa văn bản theo data sản phẩm. Trả về (text, model)."""
+def _fix_with_groq(text, custom_data=None):
+    """Nhờ AI Groq sửa văn bản theo data sản phẩm. Trả về (text, model).
+    custom_data là data do người dùng tải lên — được ưu tiên hơn data mặc định."""
     if not GROQ_API_KEY:
         return None, None
     system = ("Bạn là biên tập viên chuyên sửa lời thoại bán hàng nông nghiệp "
               "giọng miền Tây. Chỉ trả về văn bản đã sửa, không giải thích, "
               "không thêm lời dẫn, không thêm tiêu đề.")
+    data_block = ""
+    if custom_data:
+        data_block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất, "
+                       "ưu tiên dùng data này):\n" + custom_data + "\n\n")
+    data_block += ("DATA SẢN PHẨM MẶC ĐỊNH (chỉ để tham khảo, không dùng để "
+                   f"đoán tên):\n{PRODUCT_DATA}\n\n")
     user = ("Sửa văn bản dưới đây. CHỈ sửa lỗi chính tả tiếng Việt, lỗi nghe "
             "nhầm và ngữ pháp. Giữ nguyên từng câu, giữ nguyên mọi chi tiết "
             "(liều lượng, giỏ hàng, trợ giá, phi 200 lít, ra hoa...), không "
@@ -574,7 +614,7 @@ def _fix_with_groq(text):
             "gần gũi, xưng hô em – anh chị – bà con. Giữ nguyên các số đã "
             "viết bằng chữ, không viết lại thành số. Bỏ chữ \"spp.\" sau tên "
             "vi sinh vật.\n\n"
-            f"DATA SẢN PHẨM (chỉ để tham khảo, không dùng để đoán tên):\n{PRODUCT_DATA}\n\n"
+            + data_block +
             f"VĂN BẢN CẦN SỬA:\n{text}")
     for model in GROQ_FIX_MODELS:
         payload = {"model": model,
@@ -620,6 +660,12 @@ def _fix_with_groq(text):
     raise RuntimeError("AI Groq trả về rỗng lúc này, thử lại sau nhé")
 
 
+@app.route("/product-data", methods=["GET"])
+def product_data():
+    """Trả về data sản phẩm mặc định để người dùng xem/sửa rồi tải lên."""
+    return jsonify({"data": PRODUCT_DATA})
+
+
 @app.route("/fix-text", methods=["POST"])
 def fix_text():
     data = request.get_json(silent=True) or {}
@@ -630,15 +676,20 @@ def fix_text():
         return jsonify({"error": "Văn bản tối đa 3000 ký tự, chia nhỏ ra sửa từng đoạn nhé"}), 400
     use_ai = data.get("use_ai", True)
     numbers_as_words = data.get("numbers_as_words", True)
+    custom_data = (data.get("custom_data") or "").strip()
+    if len(custom_data) > MAX_CUSTOM_DATA_CHARS:
+        return jsonify({"error": f"Data tải lên tối đa {MAX_CUSTOM_DATA_CHARS} ký tự, rút gọn lại nhé"}), 400
+    extra_names = _extract_product_names(custom_data)
 
     method = "rules"
     note = ""
     # Quy tắc chạy TRƯỚC để AI nhận văn bản sạch (ít phải đoán, ít bỏ sót),
     # rồi chạy lại SAU để ép lại số bằng chữ, spp., từ điển.
-    fixed, changes = _apply_fix_rules(text, numbers_as_words=numbers_as_words)
+    fixed, changes = _apply_fix_rules(text, numbers_as_words=numbers_as_words,
+                                      extra_names=extra_names)
     if use_ai:
         try:
-            ai_text, _model = _fix_with_groq(fixed)
+            ai_text, _model = _fix_with_groq(fixed, custom_data=custom_data or None)
             if ai_text:
                 fixed = ai_text
                 method = "ai"
@@ -646,13 +697,18 @@ def fix_text():
             note = str(exc) + " — đã sửa bằng quy tắc có sẵn."
         except Exception:
             note = "Không gọi được AI lúc này — đã sửa bằng quy tắc có sẵn."
-    fixed, changes2 = _apply_fix_rules(fixed, numbers_as_words=numbers_as_words)
+    fixed, changes2 = _apply_fix_rules(fixed, numbers_as_words=numbers_as_words,
+                                       extra_names=extra_names)
     changes = changes + [c for c in changes2 if c not in changes]
     if method == "ai" and not note:
         note = "Đã sửa bằng AI (Groq) theo data sản phẩm Sinh Học Châu Á."
+        if custom_data:
+            note += " (đã dùng data bạn tải lên)"
     elif method == "rules" and not note:
         note = ("Đã sửa bằng quy tắc có sẵn."
                 + ("" if GROQ_API_KEY else " (Chưa có key Groq nên chưa dùng AI.)"))
+        if custom_data:
+            note += " (đã dùng data bạn tải lên)"
     return jsonify({"text": fixed, "method": method, "changes": changes, "note": note})
 
 
