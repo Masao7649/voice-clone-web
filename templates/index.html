@@ -100,6 +100,10 @@
         class="mt-2 w-full py-2 rounded font-semibold transition text-center" style="display:none">
         Gửi sang Video Editor
       </button>
+      <a id="openEditorLink" href="#" target="_blank"
+        class="mt-2 w-full py-2 rounded font-semibold transition text-center" style="display:none">
+        Mở Video Editor
+      </a>
       <p id="resultStatus" class="text-sm text-gray-600 text-center mt-3"></p>
     </div>
     </div><!-- /tab-clone -->
@@ -694,21 +698,36 @@
     $("sendToEditorBtn").onclick = async () => {
       if (!lastAudioBlob) return;
       const btn = $("sendToEditorBtn");
+      const link = $("openEditorLink");
       btn.disabled = true;
+      link.style.display = "none";
+      // Mở tab mới NGAY trong lúc bấm: Safari chỉ cho mở tab khi còn trong
+      // thao tác bấm, mở sau khi chờ mạng xong sẽ bị chặn.
+      const newTab = window.open("about:blank", "_blank");
       setStatus($("resultStatus"), "Đang gửi sang Video Editor...");
       try {
         const fd = new FormData();
         fd.append("audio", lastAudioBlob, "speech.mp3");
-        const res = await fetch("/api/tts-handoff", { method: "POST", body: fd });
+        // Máy chủ miễn phí hay "ngủ" nên dùng fetchRetry (thử lại 1 lần).
+        const res = await fetchRetry("/api/tts-handoff", { method: "POST", body: fd });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (data.error === "SYNC_NOT_CONFIGURED") throw new Error("Kho chung chưa được bật, bạn tải file mp3 xuống rồi chọn làm nhạc nền trong app Video Editor nhé.");
           throw new Error(data.error || "Không gửi được, thử lại nhé.");
         }
         const url = "https://masao7649.github.io/video-editor-web/?audio=" + encodeURIComponent(data.url);
-        window.open(url, "_blank");
+        let opened = false;
+        if (newTab) {
+          try { newTab.location.href = url; opened = true; } catch (_) { opened = false; }
+        }
+        if (!opened) {
+          // Trình duyệt chặn mở tab tự động: hiện link để bạn bấm mở tay.
+          link.href = url;
+          link.style.display = "block";
+        }
         setStatus($("resultStatus"), "✓ Đã gửi! App Video Editor sẽ mở với giọng đọc này làm nhạc nền (link có hiệu lực 24 giờ).", "ok");
       } catch (e) {
+        if (newTab) { try { newTab.close(); } catch (_) {} }
         setStatus($("resultStatus"), "✗ " + (e.message || "Không gửi được lúc này."), "err");
       } finally {
         btn.disabled = false;
