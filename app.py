@@ -284,7 +284,7 @@ def _detect_product_name(text):
         return None
     names = _extract_product_names(PRODUCT_DATA)
     # Sản phẩm Ortiz hay viết kịch bản nhưng không có trong data rút gọn.
-    for extra in ("Asáu",):
+    for extra in ("Asáu", "Rylex"):
         names.setdefault(extra.lower(), extra)
     # Bỏ các dòng tiêu đề/ghi chú mà bộ tách tên nhận nhầm thành sản phẩm.
     for noise in ("lưu ý", "nguồn", "trên web", "vi sinh"):
@@ -301,6 +301,58 @@ def _detect_product_name(text):
         if best is None or cand[0] < best[0] or (cand[0] == best[0] and cand[1] > best[1]):
             best = cand
     return best[2] if best else None
+
+
+def _product_entry_lines(data_text, product):
+    """Lấy (các) dòng mô tả một sản phẩm trong data (dòng '- Tên: ...').
+    Trả về list dòng (thường 1 dòng) hoặc [] nếu không có."""
+    if not data_text or not product:
+        return []
+    out = []
+    pat = re.compile(r"^\s*[-*•]\s*" + re.escape(product) + r"\s*[:\-–—]\s*(.+)$",
+                     re.IGNORECASE | re.MULTILINE)
+    for m in pat.finditer(data_text):
+        out.append(f"- {product}: {m.group(1).strip()}")
+    if out:
+        return out
+    # Dạng không có gạch đầu dòng: 'Tên: mô tả...' ở đầu dòng.
+    pat2 = re.compile(r"^" + re.escape(product) + r"\s*[:\-–—]\s*(.+)$",
+                      re.IGNORECASE | re.MULTILINE)
+    for m in pat2.finditer(data_text):
+        out.append(f"- {product}: {m.group(1).strip()}")
+    return out
+
+
+def _compact_data_block(text, custom_data=None):
+    """Data rút gọn gửi kèm cho AI: CHỈ thông tin của sản phẩm được nhắc
+    trong văn bản + danh sách tên sản phẩm. Gửi cả data đầy đủ (6.500 ký tự)
+    làm AI tốn hết token suy luận rồi trả về rỗng, nên phải rút gọn."""
+    product = _detect_product_name(text)
+    lines = []
+    if product:
+        if custom_data:
+            lines += _product_entry_lines(custom_data, product)
+        lines += _product_entry_lines(PRODUCT_DATA, product)
+        if not lines:
+            lines.append(f"- {product}: (sản phẩm có thật, chưa có chi tiết "
+                         "trong data mặc định — giữ nguyên tên này, không đoán "
+                         "thành phần)")
+    names = _extract_product_names(PRODUCT_DATA)
+    for extra in ("Asáu", "Rylex"):
+        names.setdefault(extra.lower(), extra)
+    for noise in ("lưu ý", "nguồn", "trên web", "vi sinh"):
+        names.pop(noise, None)
+    known = ", ".join(sorted(set(names.values())))
+    block = ""
+    if custom_data:
+        block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất, "
+                  "chỉ phần liên quan):\n" + ("\n".join(lines) if lines else
+                  "(không thấy sản phẩm này trong data bạn tải lên)") + "\n\n")
+    block += ("DATA SẢN PHẨM MẶC ĐỊNH (chỉ phần liên quan):\n" +
+              ("\n".join(lines) if lines else "(không thấy sản phẩm này "
+               "trong data mặc định)") + "\n\n")
+    block += f"Tên các sản phẩm đã biết: {known}."
+    return block
 
 # Lưu tạm giọng mẫu của user (trong production nên dùng DB).
 # Fish Audio clone + đọc trong 1 lần gọi, nên bước clone ở đây chỉ lưu
@@ -952,18 +1004,33 @@ def _fix_with_groq(text, custom_data=None, extra_data=None):
     system = ("Bạn là biên tập viên chuyên sửa lời thoại bán hàng nông nghiệp "
               "giọng miền Tây. Chỉ trả về văn bản đã sửa, không giải thích, "
               "không thêm lời dẫn, không thêm tiêu đề.")
+    # Chỉ gửi data LIÊN QUAN (vài trăm ký tự), KHÔNG gửi cả data mặc định
+    # (6.500 ký tự) — gửi cả khối lớn làm AI tốn hết token suy luận rồi
+    # trả về rỗng (finish_reason=length). Tên sản phẩm đã được quy tắc
+    # sửa trước, nên AI chỉ cần data của đúng sản phẩm đó để đối chiếu.
     data_block = ""
     if custom_data:
-        data_block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất, "
-                       "ưu tiên dùng data này để đối chiếu tên và thành phần):\n"
-                       + custom_data + "\n\n")
+        product = _detect_product_name(text)
+        rel = _product_entry_lines(custom_data, product) if product else []
+        if rel:
+            data_block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất, "
+                           "chỉ phần liên quan):\n" + "\n".join(rel) + "\n\n")
+        elif len(custom_data) <= 2000:
+            data_block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất):\n"
+                           + custom_data + "\n\n")
     if extra_data:
         data_block += ("DATA SẢN PHẨM LIÊN QUAN (tên + thành phần chuẩn của các "
                        "sản phẩm được nhắc trong văn bản — dùng để đối chiếu, "
                        "không được đổi tên/thành phần khác với data này):\n"
                        + extra_data + "\n\n")
-    data_block += ("DATA SẢN PHẨM MẶC ĐỊNH (dùng để đối chiếu tên sản phẩm "
-                   f"và thành phần):\n{PRODUCT_DATA}\n\n")
+    if not data_block:
+        names = _extract_product_names(PRODUCT_DATA)
+        for extra in ("Asáu", "Rylex"):
+            names.setdefault(extra.lower(), extra)
+        for noise in ("lưu ý", "nguồn", "trên web", "vi sinh"):
+            names.pop(noise, None)
+        data_block = ("Tên các sản phẩm đã biết: " +
+                      ", ".join(sorted(set(names.values()))) + ".\n\n")
     user = ("Sửa văn bản dưới đây theo DATA SẢN PHẨM đi kèm.\n"
             "1. Sửa lỗi chính tả tiếng Việt, lỗi nghe nhầm (do ghi âm/Whisper) "
             "và ngữ pháp.\n"
@@ -988,7 +1055,7 @@ def _fix_with_groq(text, custom_data=None, extra_data=None):
         payload = {"model": model,
                    "messages": [{"role": "system", "content": system},
                                 {"role": "user", "content": user}],
-                   "temperature": 0.1, "max_tokens": 8000}
+                   "temperature": 0.1, "max_tokens": 4000}
         if "gpt-oss" in model:
             payload["reasoning_effort"] = "low"
         resp = requests.post(
