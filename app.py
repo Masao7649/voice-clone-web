@@ -3,6 +3,7 @@ import re
 import shutil
 import tempfile
 import uuid
+from datetime import datetime, timedelta, timezone
 from flask import Flask, request, jsonify, render_template, send_file, send_from_directory
 from dotenv import load_dotenv
 from io import BytesIO
@@ -85,6 +86,7 @@ SYNC_VOICES_BUCKET = "voices"
 # mở bằng link ký có hiệu lực 24 giờ).
 TTS_EXPORT_BUCKET = "tts-exports"
 TTS_EXPORT_EXPIRES = 86400  # giây = 24 giờ
+TTS_EXPORT_KEEP_DAYS = 3  # file giọng đọc trong kho chung tự xóa sau 3 ngày
 
 
 def _sync_configured():
@@ -227,13 +229,78 @@ def _sb_storage_download(path):
     return resp.content if resp.status_code == 200 else None
 
 
-def _sb_storage_delete(path):
+def _sb_storage_delete(path, bucket=SYNC_VOICES_BUCKET):
     requests.delete(
-        f"{SUPABASE_URL}/storage/v1/object/{SYNC_VOICES_BUCKET}/{path}",
+        f"{SUPABASE_URL}/storage/v1/object/{bucket}/{path}",
         headers={"apikey": SUPABASE_SERVICE_KEY,
                  "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"},
         timeout=30,
     )
+
+
+def _cleanup_old_tts_exports():
+    """Xóa file giọng đọc trong kho chung đã quá TTS_EXPORT_KEEP_DAYS ngày.
+    Chạy mỗi khi có người lưu file mới hoặc mở danh sách (best-effort:
+    lỗi dọn dẹp không làm hỏng request chính). Trả về số file đã xóa."""
+    try:
+        items = _sb_storage_list(TTS_EXPORT_BUCKET, limit=200)
+        if not items:
+            return 0
+        cutoff = datetime.now(timezone.utc) - timedelta(days=TTS_EXPORT_KEEP_DAYS)
+        deleted = 0
+        for it in items:
+            name = it.get("name") or ""
+            if not name.lower().endswith(".mp3"):
+                continue
+            raw = (it.get("created_at") or "").strip()
+            if not raw:
+                continue
+            try:
+                created = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created < cutoff:
+                try:
+                    _sb_storage_delete(name, bucket=TTS_EXPORT_BUCKET)
+                    deleted += 1
+                except Exception:
+                    continue
+        if deleted:
+            print(f"[tts-exports] auto-deleted {deleted} file(s) older than "
+                  f"{TTS_EXPORT_KEEP_DAYS} days", flush=True)
+        return deleted
+    except Exception as e:
+        print(f"[tts-exports] cleanup failed: {e}", flush=True)
+        return 0
+
+
+def _detect_product_name(text):
+    """Tìm tên sản phẩm được nhắc trong văn bản (dựa trên data sản phẩm
+    có sẵn). Lấy sản phẩm xuất hiện sớm nhất; nếu trùng vị trí thì lấy
+    tên dài hơn. Trả về tên chuẩn hoặc None."""
+    if not text:
+        return None
+    names = _extract_product_names(PRODUCT_DATA)
+    # Sản phẩm Ortiz hay viết kịch bản nhưng không có trong data rút gọn.
+    for extra in ("Asáu",):
+        names.setdefault(extra.lower(), extra)
+    # Bỏ các dòng tiêu đề/ghi chú mà bộ tách tên nhận nhầm thành sản phẩm.
+    for noise in ("lưu ý", "nguồn", "trên web", "vi sinh"):
+        names.pop(noise, None)
+    if not names:
+        return None
+    low = text.lower()
+    best = None  # (vị trí, độ dài tên, tên chuẩn)
+    for key, disp in names.items():
+        m = re.search(r"\b" + re.escape(key) + r"\b", low)
+        if not m:
+            continue
+        cand = (m.start(), len(key), disp)
+        if best is None or cand[0] < best[0] or (cand[0] == best[0] and cand[1] > best[1]):
+            best = cand
+    return best[2] if best else None
 
 # Lưu tạm giọng mẫu của user (trong production nên dùng DB).
 # Fish Audio clone + đọc trong 1 lần gọi, nên bước clone ở đây chỉ lưu
@@ -946,7 +1013,14 @@ def tts_handoff():
         return jsonify({"error": "File audio rỗng"}), 400
     if len(audio_bytes) > 20 * 1024 * 1024:
         return jsonify({"error": "File audio tối đa 20 MB"}), 400
-    storage_path = f"{_safe_export_name(request.form.get('name', ''))}-{uuid.uuid4().hex[:8]}.mp3"
+    # Dọn file cũ quá 3 ngày trước khi lưu file mới (best-effort).
+    _cleanup_old_tts_exports()
+    # Đặt tên file theo sản phẩm được nhắc trong văn bản (vd: amium-xxxxxxxx.mp3);
+    # không thấy sản phẩm thì dùng đầu văn bản như trước.
+    text = request.form.get("text", "") or ""
+    product = _detect_product_name(text)
+    base = _safe_export_name(product) if product else _safe_export_name(request.form.get("name", ""))
+    storage_path = f"{base}-{uuid.uuid4().hex[:8]}.mp3"
     _sb_storage_create_bucket(TTS_EXPORT_BUCKET)
     if not _sb_storage_upload(storage_path, audio_bytes, "audio/mpeg",
                               bucket=TTS_EXPORT_BUCKET):
@@ -954,7 +1028,8 @@ def tts_handoff():
     url = _sb_storage_sign(TTS_EXPORT_BUCKET, storage_path)
     if not url:
         return jsonify({"error": "Không tạo được link cho file audio"}), 502
-    return jsonify({"url": url, "expires_in": TTS_EXPORT_EXPIRES})
+    return jsonify({"url": url, "expires_in": TTS_EXPORT_EXPIRES,
+                    "name": storage_path})
 
 
 @app.route("/api/tts-exports", methods=["GET"])
@@ -963,6 +1038,8 @@ def tts_exports():
     mỗi file kèm link ký mới (24 giờ) để app Video Editor tải về làm nhạc nền."""
     if not _sync_configured():
         return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    # Dọn file cũ quá 3 ngày trước khi liệt kê (best-effort).
+    _cleanup_old_tts_exports()
     items = _sb_storage_list(TTS_EXPORT_BUCKET, limit=50)
     if items is None:
         return jsonify({"error": "Không đọc được kho chung lúc này"}), 502
