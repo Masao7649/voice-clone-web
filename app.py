@@ -770,18 +770,47 @@ _FIX_DICT = [
     ("asia pro", "ASIA Pro"),
     ("xô vi sinh", "Xô vi sinh"),
     ("can vi sinh", "Can vi sinh"),
+    # Whisper hay nghe nhầm tên Rylex.
+    ("gai lét", "Rylex"),
+    ("gai léc", "Rylex"),
+    ("rai léc", "Rylex"),
+    ("rai lét", "Rylex"),
+    ("rylex", "Rylex"),
+    # Whisper hay nghe nhầm "rước đòng trổ thoát" và "đòng" (bông lúa).
+    ("gước đồng", "rước đòng"),
+    ("tổ thoát", "trổ thoát"),
+    ("đồng còn nhỏ", "đòng còn nhỏ"),
+    ("lớn đồng", "lớn đòng"),
+    ("đồng to", "đòng to"),
 ]
+
+
+_NAME_DENYLIST = {"sheet", "ngay tong hop", "tên sản phẩm", "link", "stt"}
 
 
 def _extract_product_names(custom_data):
     """Lấy tên sản phẩm từ data người dùng tải lên để chuẩn hoá cách viết.
-    Nhận dạng dòng kiểu 'NEORA: ...', '- NEORA: ...', 'NEORA - ...'.
+    Nhận dạng dòng kiểu 'NEORA: ...', '- NEORA: ...', 'NEORA - ...' và
+    dòng bảng kiểu 'STT | Công ty | Nhóm | Tên sản phẩm | ...' (file tổng
+    hợp 124 sản phẩm — cột thứ 4 là tên sản phẩm).
     Trả về dict {tên viết thường: tên chuẩn}."""
     names = {}
     if not custom_data:
         return names
     for line in custom_data.splitlines():
         line = line.strip().lstrip("-*•\t ").strip()
+        if not line:
+            continue
+        # Dòng bảng: "1 | Sinh Học Châu Á | PHÒNG TRỪ BỆNH | Bash & Sat | ..."
+        if "|" in line:
+            cells = [c.strip() for c in line.split("|")]
+            if len(cells) >= 4 and cells[0].isdigit():
+                name = cells[3]
+                if (2 <= len(name) <= 40 and len(name.split()) <= 4
+                        and name.lower() not in _NAME_DENYLIST
+                        and re.search(r"[A-ZÀ-Ỹ0-9]", name)):
+                    names[name.lower()] = name
+                continue
         m = re.match(r"^([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9 .&+()/-]{0,40}?)\s*[:\-–—]\s+\S", line)
         if not m:
             continue
@@ -789,10 +818,41 @@ def _extract_product_names(custom_data):
         # Tên sản phẩm thường có chữ hoa hoặc chữ số, bỏ các cụm câu dài.
         if len(name) < 2 or len(name.split()) > 4:
             continue
+        if name.lower() in _NAME_DENYLIST:
+            continue
         if not re.search(r"[A-ZÀ-Ỹ0-9]", name):
             continue
         names[name.lower()] = name
     return names
+
+
+_CLOUD_PRODUCT_DATA_CACHE = {"text": "", "at": 0.0}
+_CLOUD_PRODUCT_DATA_TTL = 600  # giây — tránh gọi Supabase mỗi lần sửa văn bản
+
+
+def _load_cloud_product_data():
+    """Lấy data sản phẩm trong kho chung (Supabase, bảng product_data id=1)
+    để tab Sửa văn bản dùng khi máy này chưa lưu data tải lên. Trả về ""
+    nếu kho chung chưa bật hoặc đọc lỗi — không bao giờ làm hỏng /fix-text."""
+    if not _sync_configured():
+        return ""
+    import time
+    now = time.monotonic()
+    if (_CLOUD_PRODUCT_DATA_CACHE["text"]
+            and now - _CLOUD_PRODUCT_DATA_CACHE["at"] < _CLOUD_PRODUCT_DATA_TTL):
+        return _CLOUD_PRODUCT_DATA_CACHE["text"]
+    try:
+        status, data = _sb_rest(
+            "GET", "/product_data",
+            params={"select": "content,updated_at", "id": "eq.1"})
+        text = ""
+        if status == 200 and isinstance(data, list) and data:
+            text = (data[0].get("content") or "").strip()[:MAX_CUSTOM_DATA_CHARS]
+    except Exception:
+        text = ""
+    _CLOUD_PRODUCT_DATA_CACHE["text"] = text
+    _CLOUD_PRODUCT_DATA_CACHE["at"] = now
+    return text
 
 
 def _apply_fix_rules(text, numbers_as_words=True, extra_names=None):
@@ -856,11 +916,14 @@ def _fix_with_groq(text, custom_data=None):
             "và ngữ pháp.\n"
             "2. Tên sản phẩm và thành phần: ĐỐI CHIẾU với data và SỬA cho đúng "
             "tên chuẩn trong data — chỉ sửa khi văn bản gốc rõ ràng là nghe "
-            "nhầm hoặc viết sai tên đó (ví dụ 'A mi um' thành 'Amium', "
-            "'Rai léc' thành 'Rylex'). Nếu không chắc là tên nào thì GIỮ "
-            "NGUYÊN, không được đoán. Không được đổi một từ thường thành tên "
-            "sản phẩm (ví dụ chữ 'nano' trong thành phần thì giữ nguyên "
-            "'nano', không đổi thành 'Nano Bạc').\n"
+            "nhầm hoặc viết sai tên đó (ví dụ 'gai lét' hay 'Rai léc' là nghe "
+            "nhầm của 'Rylex', 'A mi um' là 'Amium'). Nếu không chắc là tên "
+            "nào thì GIỮ NGUYÊN, không được đoán. Không được đổi một từ thường "
+            "thành tên sản phẩm (ví dụ chữ 'nano' trong thành phần thì giữ "
+            "nguyên 'nano', không đổi thành 'Nano Bạc'). TUYỆT ĐỐI không "
+            "được bỏ tên sản phẩm hay thay tên sản phẩm bằng từ chung chung "
+            "như 'giải pháp', 'sản phẩm này', 'loại này' — tên sản phẩm phải "
+            "còn nguyên trong văn bản sau khi sửa.\n"
             "3. Được gộp câu, viết lại câu và thêm từ nối cho câu văn trôi "
             "chảy, tự nhiên hơn — nhưng KHÔNG được bỏ bất kỳ chi tiết nào "
             "(liều lượng, số lượng, giá, khuyến mãi, tên sản phẩm, thành "
@@ -1117,6 +1180,15 @@ def fix_text():
     custom_data = (data.get("custom_data") or "").strip()
     if len(custom_data) > MAX_CUSTOM_DATA_CHARS:
         return jsonify({"error": f"Data tải lên tối đa {MAX_CUSTOM_DATA_CHARS} ký tự, rút gọn lại nhé"}), 400
+    # Máy này chưa lưu data tải lên thì đọc data sản phẩm trong kho chung
+    # (124 sản phẩm) để tab Sửa văn bản vẫn đối chiếu được tên/thành phần.
+    used_cloud_data = False
+    if not custom_data:
+        custom_data = _load_cloud_product_data()
+        used_cloud_data = bool(custom_data)
+    data_note = (" (đã dùng data bạn tải lên)" if data.get("custom_data")
+                 else " (đã dùng data sản phẩm trong kho chung)" if used_cloud_data
+                 else "")
     extra_names = _extract_product_names(custom_data)
 
     method = "rules"
@@ -1139,14 +1211,11 @@ def fix_text():
                                        extra_names=extra_names)
     changes = changes + [c for c in changes2 if c not in changes]
     if method == "ai" and not note:
-        note = "Đã sửa bằng AI (Groq) theo data sản phẩm Sinh Học Châu Á."
-        if custom_data:
-            note += " (đã dùng data bạn tải lên)"
+        note = "Đã sửa bằng AI (Groq) theo data sản phẩm Sinh Học Châu Á." + data_note
     elif method == "rules" and not note:
         note = ("Đã sửa bằng quy tắc có sẵn."
-                + ("" if GROQ_API_KEY else " (Chưa có key Groq nên chưa dùng AI.)"))
-        if custom_data:
-            note += " (đã dùng data bạn tải lên)"
+                + ("" if GROQ_API_KEY else " (Chưa có key Groq nên chưa dùng AI.)")
+                + data_note)
     return jsonify({"text": fixed, "method": method, "changes": changes, "note": note})
 
 
