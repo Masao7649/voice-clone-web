@@ -191,8 +191,7 @@ def _sb_storage_list(bucket, limit=50):
         headers={"apikey": SUPABASE_SERVICE_KEY,
                  "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
                  "Content-Type": "application/json"},
-        json={"limit": limit, "offset": 0,
-              "sortBy": {"column": "created_at", "order": "desc"}},
+        json={"prefix": "", "limit": limit, "offset": 0},
         timeout=30,
     )
     if resp.status_code != 200:
@@ -200,9 +199,13 @@ def _sb_storage_list(bucket, limit=50):
               f"body={resp.text[:200]}", flush=True)
         return None
     try:
-        return resp.json()
+        items = resp.json()
     except ValueError:
         return None
+    if not isinstance(items, list):
+        return None
+    items.sort(key=lambda it: it.get("created_at") or "", reverse=True)
+    return items
 
 
 def _safe_export_name(raw):
