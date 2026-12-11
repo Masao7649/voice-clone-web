@@ -991,7 +991,7 @@ def _fix_with_groq(text, custom_data=None, extra_data=None):
         payload = {"model": model,
                    "messages": [{"role": "system", "content": system},
                                 {"role": "user", "content": user}],
-                   "temperature": 0.1, "max_tokens": 2000}
+                   "temperature": 0.1, "max_tokens": 4000}
         if "gpt-oss" in model:
             payload["reasoning_effort"] = "low"
         resp = requests.post(
