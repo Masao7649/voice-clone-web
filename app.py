@@ -600,6 +600,47 @@ def _load_product_data():
 
 PRODUCT_DATA = _load_product_data()
 
+
+def _load_product_data_all():
+    """Bản rút gọn 124 sản phẩm 3 công ty (tên + thành phần + công dụng),
+    dùng để tab Sửa văn bản đối chiếu tên/thành phần cho mọi sản phẩm,
+    kể cả khi máy chưa tải data lên."""
+    for candidate in (
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "products-all-compact.md"),
+        "data/products-all-compact.md",
+    ):
+        try:
+            with open(candidate, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            continue
+    return ""
+
+
+PRODUCT_DATA_ALL = _load_product_data_all()
+
+
+def _relevant_product_lines(text):
+    """Lấy các dòng data (tên + thành phần) của đúng sản phẩm được nhắc
+    trong văn bản, để AI đối chiếu mà không cần nhét cả 124 sản phẩm
+    vào prompt. Trả về "" nếu không nhắc sản phẩm nào."""
+    if not PRODUCT_DATA_ALL or not text:
+        return ""
+    low = text.lower()
+    hits = []
+    for line in PRODUCT_DATA_ALL.splitlines():
+        m = re.match(r"^- (.+?) \([^)]*\):", line)
+        if not m:
+            continue
+        name = re.split(r"\s+[–—-]\s+", m.group(1), maxsplit=1)[0].strip()
+        # Bỏ "(...)" ở cuối tên cho khớp với tên đã tách (vd "TRICHODERMA BT (lỏng)").
+        name = re.sub(r"\s*\([^)]*\)\s*$", "", name).strip()
+        if not name:
+            continue
+        if re.search(r"\b" + re.escape(name.lower()) + r"\b", low):
+            hits.append(line)
+    return "\n".join(hits)
+
 _ONES = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 _SCALES = ["", "ngàn", "triệu", "tỷ", "ngàn tỷ", "triệu tỷ"]
 
@@ -692,6 +733,8 @@ def _convert_numbers_in_text(text):
 
     # Bảo vệ tên sản phẩm có số và ký hiệu khoa học khỏi bị đổi thành chữ.
     text = protect(r"Super 888", "P")
+    # Tên kiểu A6, BS06: chữ + số — không phải số lượng, giữ nguyên.
+    text = protect(r"\b[A-Za-zÀ-ỹ]+\d[A-Za-zÀ-ỹ0-9]*\b", "P")
     text = protect(r"\d+\s*×\s*10[⁰¹²³⁴⁵⁶⁷⁸⁹]+", "S")
     text = protect(r"\d+\s*x\s*10\^\d+", "S")
     text = protect(r"\d+\s*/\s*\d+", "F")
@@ -806,17 +849,21 @@ def _extract_product_names(custom_data):
             cells = [c.strip() for c in line.split("|")]
             if len(cells) >= 4 and cells[0].isdigit():
                 name = cells[3]
-                if (2 <= len(name) <= 40 and len(name.split()) <= 4
+                # Tên kèm khẩu hiệu kiểu "Rylex – Rước đòng trổ thoát đều" -> "Rylex".
+                name = re.split(r"\s+[–—-]\s+", name, maxsplit=1)[0].strip()
+                if (2 <= len(name) <= 40 and len(name.split()) <= 5
                         and name.lower() not in _NAME_DENYLIST
                         and re.search(r"[A-ZÀ-Ỹ0-9]", name)):
                     names[name.lower()] = name
                 continue
-        m = re.match(r"^([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9 .&+()/-]{0,40}?)\s*[:\-–—]\s+\S", line)
+        m = re.match(r"^([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9 .&+()/-]{0,60}?)\s*[:\-–—]\s+\S", line)
         if not m:
             continue
         name = m.group(1).strip()
+        # Bỏ "(Công ty)" ở cuối tên kiểu "Super 888 (Sinh Học Châu Á)".
+        name = re.sub(r"\s*\([^)]*\)\s*$", "", name).strip()
         # Tên sản phẩm thường có chữ hoa hoặc chữ số, bỏ các cụm câu dài.
-        if len(name) < 2 or len(name.split()) > 4:
+        if len(name) < 2 or len(name.split()) > 5:
             continue
         if name.lower() in _NAME_DENYLIST:
             continue
@@ -896,9 +943,10 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_FIX_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
 
-def _fix_with_groq(text, custom_data=None):
+def _fix_with_groq(text, custom_data=None, extra_data=None):
     """Nhờ AI Groq sửa văn bản theo data sản phẩm. Trả về (text, model).
-    custom_data là data do người dùng tải lên — được ưu tiên hơn data mặc định."""
+    custom_data là data do người dùng tải lên — được ưu tiên hơn data mặc định.
+    extra_data là các dòng data của đúng sản phẩm được nhắc trong văn bản."""
     if not GROQ_API_KEY:
         return None, None
     system = ("Bạn là biên tập viên chuyên sửa lời thoại bán hàng nông nghiệp "
@@ -909,6 +957,11 @@ def _fix_with_groq(text, custom_data=None):
         data_block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất, "
                        "ưu tiên dùng data này để đối chiếu tên và thành phần):\n"
                        + custom_data + "\n\n")
+    if extra_data:
+        data_block += ("DATA SẢN PHẨM LIÊN QUAN (tên + thành phần chuẩn của các "
+                       "sản phẩm được nhắc trong văn bản — dùng để đối chiếu, "
+                       "không được đổi tên/thành phần khác với data này):\n"
+                       + extra_data + "\n\n")
     data_block += ("DATA SẢN PHẨM MẶC ĐỊNH (dùng để đối chiếu tên sản phẩm "
                    f"và thành phần):\n{PRODUCT_DATA}\n\n")
     user = ("Sửa văn bản dưới đây theo DATA SẢN PHẨM đi kèm.\n"
@@ -938,7 +991,7 @@ def _fix_with_groq(text, custom_data=None):
         payload = {"model": model,
                    "messages": [{"role": "system", "content": system},
                                 {"role": "user", "content": user}],
-                   "temperature": 0.1, "max_tokens": 4000}
+                   "temperature": 0.1, "max_tokens": 2000}
         if "gpt-oss" in model:
             payload["reasoning_effort"] = "low"
         resp = requests.post(
@@ -948,14 +1001,17 @@ def _fix_with_groq(text, custom_data=None):
             json=payload,
             timeout=180,
         )
-        if resp.status_code == 404:
-            print(f"[fix-text] groq model={model} status=404 (model không còn)", flush=True)
+        if resp.status_code in (404, 413):
+            print(f"[fix-text] groq model={model} status={resp.status_code} "
+                  f"body={resp.text[:300]}", flush=True)
             continue  # thử model dự phòng
         if resp.status_code == 401:
             raise RuntimeError("Key Groq không đúng, kiểm tra lại GROQ_API_KEY trên Railway")
         if resp.status_code == 429:
             raise RuntimeError("Groq đang giới hạn yêu cầu, thử lại sau vài phút nhé")
         if resp.status_code != 200:
+            print(f"[fix-text] groq model={model} status={resp.status_code} "
+                  f"body={resp.text[:300]}", flush=True)
             raise RuntimeError(f"Groq trả lỗi {resp.status_code}, thử lại sau nhé")
         choice = resp.json()["choices"][0]
         message = choice.get("message") or {}
@@ -1189,7 +1245,12 @@ def fix_text():
     data_note = (" (đã dùng data bạn tải lên)" if data.get("custom_data")
                  else " (đã dùng data sản phẩm trong kho chung)" if used_cloud_data
                  else "")
-    extra_names = _extract_product_names(custom_data)
+    # Tên sản phẩm để chuẩn hoá cách viết: lấy từ data 124 sản phẩm +
+    # data mặc định trước, data người dùng tải lên (hoặc kho chung) đè lên
+    # sau vì là chính xác nhất.
+    extra_names = _extract_product_names(PRODUCT_DATA_ALL)
+    extra_names.update(_extract_product_names(PRODUCT_DATA))
+    extra_names.update(_extract_product_names(custom_data))
 
     method = "rules"
     note = ""
@@ -1199,7 +1260,9 @@ def fix_text():
                                       extra_names=extra_names)
     if use_ai:
         try:
-            ai_text, _model = _fix_with_groq(fixed, custom_data=custom_data or None)
+            ai_text, _model = _fix_with_groq(
+                fixed, custom_data=custom_data or None,
+                extra_data=_relevant_product_lines(fixed) or None)
             if ai_text:
                 fixed = ai_text
                 method = "ai"
