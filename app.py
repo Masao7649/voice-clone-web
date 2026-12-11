@@ -873,6 +873,8 @@ _FIX_DICT = [
     ("rylex", "Rylex"),
     # Whisper hay nghe nhầm "rước đòng trổ thoát" và "đòng" (bông lúa).
     ("gước đồng", "rước đòng"),
+    ("rước đồng", "rước đòng"),
+    ("nuôi đồng", "nuôi đòng"),
     ("tổ thoát", "trổ thoát"),
     ("đồng còn nhỏ", "đòng còn nhỏ"),
     ("lớn đồng", "lớn đòng"),
