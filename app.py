@@ -847,20 +847,28 @@ def _fix_with_groq(text, custom_data=None):
     data_block = ""
     if custom_data:
         data_block += ("DATA SẢN PHẨM DO NGƯỜI DÙNG CUNG CẤP (chính xác nhất, "
-                       "ưu tiên dùng data này):\n" + custom_data + "\n\n")
-    data_block += ("DATA SẢN PHẨM MẶC ĐỊNH (chỉ để tham khảo, không dùng để "
-                   f"đoán tên):\n{PRODUCT_DATA}\n\n")
-    user = ("Sửa văn bản dưới đây. CHỈ sửa lỗi chính tả tiếng Việt, lỗi nghe "
-            "nhầm và ngữ pháp. Giữ nguyên từng câu, giữ nguyên mọi chi tiết "
-            "(liều lượng, giỏ hàng, trợ giá, phi 200 lít, ra hoa...), không "
-            "được bỏ bất kỳ chi tiết nào. KHÔNG được gộp câu hay viết lại câu. "
-            "Tên sản phẩm và thành phần: KHÔNG được sửa, KHÔNG được đoán, "
-            "KHÔNG được thêm hay bớt — giữ nguyên đúng như văn bản gốc (ví dụ "
-            "tên sản phẩm nghe nhầm thì để nguyên, chữ 'nano' trong thành "
-            "phần thì giữ nguyên chữ 'nano'). Giữ giọng miền Tây tự nhiên, "
-            "gần gũi, xưng hô em – anh chị – bà con. Giữ nguyên các số đã "
-            "viết bằng chữ, không viết lại thành số. Bỏ chữ \"spp.\" sau tên "
-            "vi sinh vật.\n\n"
+                       "ưu tiên dùng data này để đối chiếu tên và thành phần):\n"
+                       + custom_data + "\n\n")
+    data_block += ("DATA SẢN PHẨM MẶC ĐỊNH (dùng để đối chiếu tên sản phẩm "
+                   f"và thành phần):\n{PRODUCT_DATA}\n\n")
+    user = ("Sửa văn bản dưới đây theo DATA SẢN PHẨM đi kèm.\n"
+            "1. Sửa lỗi chính tả tiếng Việt, lỗi nghe nhầm (do ghi âm/Whisper) "
+            "và ngữ pháp.\n"
+            "2. Tên sản phẩm và thành phần: ĐỐI CHIẾU với data và SỬA cho đúng "
+            "tên chuẩn trong data — chỉ sửa khi văn bản gốc rõ ràng là nghe "
+            "nhầm hoặc viết sai tên đó (ví dụ 'A mi um' thành 'Amium', "
+            "'Rai léc' thành 'Rylex'). Nếu không chắc là tên nào thì GIỮ "
+            "NGUYÊN, không được đoán. Không được đổi một từ thường thành tên "
+            "sản phẩm (ví dụ chữ 'nano' trong thành phần thì giữ nguyên "
+            "'nano', không đổi thành 'Nano Bạc').\n"
+            "3. Được gộp câu, viết lại câu và thêm từ nối cho câu văn trôi "
+            "chảy, tự nhiên hơn — nhưng KHÔNG được bỏ bất kỳ chi tiết nào "
+            "(liều lượng, số lượng, giá, khuyến mãi, tên sản phẩm, thành "
+            "phần) và KHÔNG được thêm thông tin mới (công dụng, liều lượng, "
+            "thành phần) không có trong văn bản gốc và data.\n"
+            "Giữ giọng miền Tây tự nhiên, gần gũi, xưng hô em – anh chị – "
+            "bà con. Giữ nguyên các số đã viết bằng chữ, không viết lại "
+            "thành số. Bỏ chữ \"spp.\" sau tên vi sinh vật.\n\n"
             + data_block +
             f"VĂN BẢN CẦN SỬA:\n{text}")
     for model in GROQ_FIX_MODELS:
