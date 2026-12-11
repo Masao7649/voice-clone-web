@@ -96,6 +96,10 @@
         class="hidden mt-4 w-full py-2 rounded font-semibold transition text-center" style="display:none">
         Tải file mp3 xuống
       </a>
+      <button id="sendToEditorBtn" type="button"
+        class="mt-2 w-full py-2 rounded font-semibold transition text-center" style="display:none">
+        Gửi sang Video Editor
+      </button>
       <p id="resultStatus" class="text-sm text-gray-600 text-center mt-3"></p>
     </div>
     </div><!-- /tab-clone -->
@@ -192,6 +196,7 @@
   <script>
     let sessionId = null;
     let audioUrl = null;
+    let lastAudioBlob = null;  // file mp3 vừa tạo, để gửi sang Video Editor
     // Đăng ký service worker để app trên điện thoại mở nhanh và xem được
     // giao diện khi mất mạng (chỉ khung app, lệnh gọi AI vẫn cần mạng).
     if ("serviceWorker" in navigator) {
@@ -667,6 +672,7 @@
         const combined = new Blob(blobs, { type: "audio/mpeg" });
         if (audioUrl) URL.revokeObjectURL(audioUrl);
         audioUrl = URL.createObjectURL(combined);
+        lastAudioBlob = combined;
         const player = $("player");
         player.src = audioUrl;
         player.hidden = false;
@@ -674,11 +680,38 @@
         const dl = $("downloadLink");
         dl.href = audioUrl;
         dl.style.display = "block";
+        $("sendToEditorBtn").style.display = "block";
         setStatus($("resultStatus"), "✓ Đã tạo xong" + (total > 1 ? " (" + total + " đoạn)" : "") + "! Nghe bên dưới", "ok");
       } catch (e) {
         setStatus($("resultStatus"), "✗ " + (e.message || "Không kết nối được tới máy chủ, kiểm tra mạng rồi bấm lại nhé"), "err");
       } finally {
         $("speakBtn").disabled = false;
+      }
+    };
+
+    // Gửi giọng đọc vừa tạo sang app Video Editor: đưa mp3 lên kho chung,
+    // lấy link ký rồi mở Video Editor với link đó, bên kia tự nhập làm nhạc nền.
+    $("sendToEditorBtn").onclick = async () => {
+      if (!lastAudioBlob) return;
+      const btn = $("sendToEditorBtn");
+      btn.disabled = true;
+      setStatus($("resultStatus"), "Đang gửi sang Video Editor...");
+      try {
+        const fd = new FormData();
+        fd.append("audio", lastAudioBlob, "speech.mp3");
+        const res = await fetch("/api/tts-handoff", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (data.error === "SYNC_NOT_CONFIGURED") throw new Error("Kho chung chưa được bật, bạn tải file mp3 xuống rồi chọn làm nhạc nền trong app Video Editor nhé.");
+          throw new Error(data.error || "Không gửi được, thử lại nhé.");
+        }
+        const url = "https://masao7649.github.io/video-editor-web/?audio=" + encodeURIComponent(data.url);
+        window.open(url, "_blank");
+        setStatus($("resultStatus"), "✓ Đã gửi! App Video Editor sẽ mở với giọng đọc này làm nhạc nền (link có hiệu lực 24 giờ).", "ok");
+      } catch (e) {
+        setStatus($("resultStatus"), "✗ " + (e.message || "Không gửi được lúc này."), "err");
+      } finally {
+        btn.disabled = false;
       }
     };
 

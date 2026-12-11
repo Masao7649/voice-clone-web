@@ -72,6 +72,10 @@ if SUPABASE_URL.endswith("/rest/v1"):
     SUPABASE_URL = SUPABASE_URL[: -len("/rest/v1")].rstrip("/")
 SUPABASE_SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY")
 SYNC_VOICES_BUCKET = "voices"
+# Bucket riêng cho file giọng đọc gửi sang app Video Editor (riêng tư, chỉ
+# mở bằng link ký có hiệu lực 24 giờ).
+TTS_EXPORT_BUCKET = "tts-exports"
+TTS_EXPORT_EXPIRES = 86400  # giây = 24 giờ
 
 
 def _sync_configured():
@@ -113,10 +117,10 @@ def _sb_rest(method, path, params=None, json_body=None, prefer=None):
     return resp.status_code, data
 
 
-def _sb_storage_upload(path, data, content_type):
+def _sb_storage_upload(path, data, content_type, bucket=SYNC_VOICES_BUCKET):
     """Upload file lên Supabase Storage. Trả về True nếu thành công."""
     resp = requests.post(
-        f"{SUPABASE_URL}/storage/v1/object/{SYNC_VOICES_BUCKET}/{path}",
+        f"{SUPABASE_URL}/storage/v1/object/{bucket}/{path}",
         headers={"apikey": SUPABASE_SERVICE_KEY,
                  "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
                  "Content-Type": content_type,
@@ -124,9 +128,51 @@ def _sb_storage_upload(path, data, content_type):
         data=data, timeout=60,
     )
     if resp.status_code not in (200, 201):
-        print(f"[sync] storage upload {path} status={resp.status_code} "
+        print(f"[sync] storage upload {bucket}/{path} status={resp.status_code} "
               f"body={resp.text[:200]}", flush=True)
     return resp.status_code in (200, 201)
+
+
+def _sb_storage_create_bucket(bucket, public=False):
+    """Tạo bucket nếu chưa có. Trả về True nếu bucket đã có/sẵn sàng."""
+    resp = requests.post(
+        f"{SUPABASE_URL}/storage/v1/bucket",
+        headers={"apikey": SUPABASE_SERVICE_KEY,
+                 "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+                 "Content-Type": "application/json"},
+        json={"id": bucket, "name": bucket, "public": public},
+        timeout=30,
+    )
+    if resp.status_code in (200, 201, 400, 409):
+        # 400/409 = bucket đã tồn tại (hoặc trùng tên) -> coi như sẵn sàng
+        return True
+    print(f"[sync] storage create bucket {bucket} status={resp.status_code} "
+          f"body={resp.text[:200]}", flush=True)
+    return False
+
+
+def _sb_storage_sign(bucket, path, expires_in=TTS_EXPORT_EXPIRES):
+    """Tạo link ký (signed URL) cho file trong bucket riêng tư.
+    Trả về URL đầy đủ hoặc None."""
+    resp = requests.post(
+        f"{SUPABASE_URL}/storage/v1/object/sign/{bucket}/{path}",
+        headers={"apikey": SUPABASE_SERVICE_KEY,
+                 "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+                 "Content-Type": "application/json"},
+        json={"expiresIn": expires_in},
+        timeout=30,
+    )
+    if resp.status_code != 200:
+        print(f"[sync] storage sign {bucket}/{path} status={resp.status_code} "
+              f"body={resp.text[:200]}", flush=True)
+        return None
+    try:
+        signed = resp.json().get("signedURL") or ""
+    except ValueError:
+        return None
+    if not signed:
+        return None
+    return f"{SUPABASE_URL}/storage/v1{signed}"
 
 
 def _sb_storage_download(path):
@@ -842,6 +888,32 @@ def sync_voice_audio(voice_id):
                      mimetype="audio/mpeg",
                      as_attachment=False,
                      download_name=data[0].get("file_name") or "voice.mp3")
+
+
+@app.route("/api/tts-handoff", methods=["POST"])
+def tts_handoff():
+    """Nhận file mp3 giọng đọc vừa tạo, đưa lên kho Supabase rồi trả về
+    link ký (có hiệu lực 24 giờ) để app Video Editor mở và nhập làm nhạc nền.
+    File nằm trong bucket riêng tư, chỉ ai có link mới tải được."""
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    if "audio" not in request.files:
+        return jsonify({"error": "Vui lòng gửi file audio"}), 400
+    audio_file = request.files["audio"]
+    audio_bytes = audio_file.read()
+    if not audio_bytes:
+        return jsonify({"error": "File audio rỗng"}), 400
+    if len(audio_bytes) > 20 * 1024 * 1024:
+        return jsonify({"error": "File audio tối đa 20 MB"}), 400
+    storage_path = f"{uuid.uuid4().hex}.mp3"
+    _sb_storage_create_bucket(TTS_EXPORT_BUCKET)
+    if not _sb_storage_upload(storage_path, audio_bytes, "audio/mpeg",
+                              bucket=TTS_EXPORT_BUCKET):
+        return jsonify({"error": "Không tải file audio lên kho chung được"}), 502
+    url = _sb_storage_sign(TTS_EXPORT_BUCKET, storage_path)
+    if not url:
+        return jsonify({"error": "Không tạo được link cho file audio"}), 502
+    return jsonify({"url": url, "expires_in": TTS_EXPORT_EXPIRES})
 
 
 @app.route("/api/product-data", methods=["GET"])
