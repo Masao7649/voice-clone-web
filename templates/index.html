@@ -100,6 +100,10 @@
         class="mt-2 w-full py-2 rounded font-semibold transition text-center" style="display:none">
         Gửi sang Video Editor
       </button>
+      <button id="saveToLibraryBtn" type="button"
+        class="mt-2 w-full py-2 rounded font-semibold transition text-center" style="display:none">
+        Lưu vào kho chung
+      </button>
       <a id="openEditorLink" href="#" target="_blank"
         class="mt-2 w-full py-2 rounded font-semibold transition text-center" style="display:none">
         Mở Video Editor
@@ -685,6 +689,7 @@
         dl.href = audioUrl;
         dl.style.display = "block";
         $("sendToEditorBtn").style.display = "block";
+        $("saveToLibraryBtn").style.display = "block";
         setStatus($("resultStatus"), "✓ Đã tạo xong" + (total > 1 ? " (" + total + " đoạn)" : "") + "! Nghe bên dưới", "ok");
       } catch (e) {
         setStatus($("resultStatus"), "✗ " + (e.message || "Không kết nối được tới máy chủ, kiểm tra mạng rồi bấm lại nhé"), "err");
@@ -729,6 +734,31 @@
       } catch (e) {
         if (newTab) { try { newTab.close(); } catch (_) {} }
         setStatus($("resultStatus"), "✗ " + (e.message || "Không gửi được lúc này."), "err");
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    // Lưu giọng đọc vừa tạo vào kho chung (không mở app edit):
+    // để bên app Video Editor tự lấy về làm nhạc nền khi cần.
+    $("saveToLibraryBtn").onclick = async () => {
+      if (!lastAudioBlob) return;
+      const btn = $("saveToLibraryBtn");
+      btn.disabled = true;
+      setStatus($("resultStatus"), "Đang lưu vào kho chung...");
+      try {
+        const fd = new FormData();
+        fd.append("audio", lastAudioBlob, "speech.mp3");
+        fd.append("name", ($("text").value || "").trim().slice(0, 60));
+        const res = await fetchRetry("/api/tts-handoff", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (data.error === "SYNC_NOT_CONFIGURED") throw new Error("Kho chung chưa được bật, bạn tải file mp3 xuống rồi chọn làm nhạc nền trong app Video Editor nhé.");
+          throw new Error(data.error || "Không lưu được, thử lại nhé.");
+        }
+        setStatus($("resultStatus"), "✓ Đã lưu vào kho chung! Qua app Video Editor, nhập video rồi bấm \"Lấy âm thanh từ Voice Clone\" để lấy về.", "ok");
+      } catch (e) {
+        setStatus($("resultStatus"), "✗ " + (e.message || "Không lưu được lúc này."), "err");
       } finally {
         btn.disabled = false;
       }

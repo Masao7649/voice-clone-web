@@ -27,6 +27,15 @@ from fishaudio.exceptions import (
 load_dotenv()
 
 app = Flask(__name__)
+
+@app.after_request
+def _add_cors(resp):
+    # Cho phép app Video Editor (GitHub Pages) gọi API lấy danh sách âm thanh.
+    if request.path.startswith("/api/"):
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
 API_KEY = os.getenv("FISH_API_KEY")
 # Key Groq miễn phí (không cần thẻ) để chuyển giọng nói trong video thành
 # văn bản khi video không có phụ đề. Tạo tại console.groq.com (API Keys).
@@ -173,6 +182,35 @@ def _sb_storage_sign(bucket, path, expires_in=TTS_EXPORT_EXPIRES):
     if not signed:
         return None
     return f"{SUPABASE_URL}/storage/v1{signed}"
+
+
+def _sb_storage_list(bucket, limit=50):
+    """Liệt kê file trong bucket (mới nhất trước). Trả về list dict hoặc None."""
+    resp = requests.post(
+        f"{SUPABASE_URL}/storage/v1/object/list/{bucket}",
+        headers={"apikey": SUPABASE_SERVICE_KEY,
+                 "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+                 "Content-Type": "application/json"},
+        json={"limit": limit, "offset": 0,
+              "sortBy": {"column": "created_at", "order": "desc"}},
+        timeout=30,
+    )
+    if resp.status_code != 200:
+        print(f"[sync] storage list {bucket} status={resp.status_code} "
+              f"body={resp.text[:200]}", flush=True)
+        return None
+    try:
+        return resp.json()
+    except ValueError:
+        return None
+
+
+def _safe_export_name(raw):
+    """Tên file an toàn từ đoạn văn bản (giữ chữ/số, tối đa 40 ký tự)."""
+    s = (raw or "").strip().lower()
+    s = re.sub(r"[^a-z0-9à-ỹ\s-]", "", s)
+    s = re.sub(r"[\s]+", "-", s).strip("-")
+    return s[:40] or "giong-doc"
 
 
 def _sb_storage_download(path):
@@ -905,7 +943,7 @@ def tts_handoff():
         return jsonify({"error": "File audio rỗng"}), 400
     if len(audio_bytes) > 20 * 1024 * 1024:
         return jsonify({"error": "File audio tối đa 20 MB"}), 400
-    storage_path = f"{uuid.uuid4().hex}.mp3"
+    storage_path = f"{_safe_export_name(request.form.get('name', ''))}-{uuid.uuid4().hex[:8]}.mp3"
     _sb_storage_create_bucket(TTS_EXPORT_BUCKET)
     if not _sb_storage_upload(storage_path, audio_bytes, "audio/mpeg",
                               bucket=TTS_EXPORT_BUCKET):
@@ -914,6 +952,28 @@ def tts_handoff():
     if not url:
         return jsonify({"error": "Không tạo được link cho file audio"}), 502
     return jsonify({"url": url, "expires_in": TTS_EXPORT_EXPIRES})
+
+
+@app.route("/api/tts-exports", methods=["GET"])
+def tts_exports():
+    """Liệt kê các file giọng đọc đã lưu trong kho chung (mới nhất trước),
+    mỗi file kèm link ký mới (24 giờ) để app Video Editor tải về làm nhạc nền."""
+    if not _sync_configured():
+        return jsonify({"error": "SYNC_NOT_CONFIGURED"}), 503
+    items = _sb_storage_list(TTS_EXPORT_BUCKET, limit=50)
+    if items is None:
+        return jsonify({"error": "Không đọc được kho chung lúc này"}), 502
+    out = []
+    for it in items:
+        name = it.get("name") or ""
+        if not name.lower().endswith(".mp3"):
+            continue
+        url = _sb_storage_sign(TTS_EXPORT_BUCKET, name)
+        if not url:
+            continue
+        out.append({"name": name, "created_at": it.get("created_at") or "",
+                    "url": url})
+    return jsonify({"items": out})
 
 
 @app.route("/api/product-data", methods=["GET"])
